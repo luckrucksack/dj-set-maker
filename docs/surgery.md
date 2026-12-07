@@ -18,6 +18,36 @@ This document is the decision table, the architecture, and the measured numbers.
 is `djset/surgery/`. It is additive: it imports nothing from the rest of `djset`, changes no
 existing module, and commits no audio and no weights.
 
+## 0. How to run it
+
+Three entry points, all of them the ones the numbers in this document came from:
+
+```bash
+# The ladder on one pair. Wanted = the stem you keep, unwanted = the stem you have a
+# reference copy of. Named flags, not positional: `--wanted a.wav b.wav` exits 2.
+python -m djset.surgery --wanted bed.wav --unwanted vocals.wav [--bands 24]
+python -m djset.surgery --wanted bed.wav --unwanted vocals.wav --out clean.wav
+python -m djset.surgery --wanted bed.wav --unwanted vocals.wav --json > report.json
+
+# Ship gate: real demucs pass 1, ground truth available, so it reports true bleed dB.
+python bench/surgery_eval.py --mode end-to-end --seconds 10 --pairs 4 --json e2e.json
+
+# Mechanism: synthetic contaminant at known gain, so suppression is exact by construction.
+python bench/surgery_eval.py --mode mechanism --seconds 10 --json mech.json
+
+# Whole cache, reference-free: the distribution, not the picked pairings. Full length only —
+# --seconds truncation changes the reference floor's verdict (§4).
+python bench/surgery_sweep.py --json sweep.json
+```
+
+The two CLIs treat `--json` differently: the benches take a path, while the ladder's is a
+boolean that emits the report on stdout, so redirect it. `--out` is what writes the cleaned
+stem. Getting that wrong costs an exit 2 and no output, which is how this section came to
+exist.
+
+`--bands` changes what the `band` rung selects, so numbers from different values are not
+comparable. 24 is the default and what most tables here use; 16 is what the benches use.
+
 ---
 
 ## 1. What the nerds actually do (Phase 1)

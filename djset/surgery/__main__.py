@@ -16,13 +16,13 @@ has nothing left for any method to find.
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from pathlib import Path
 
 import numpy as np
 import soundfile as sf
 
+from . import report
 from .bleed import analyse as bleed_analyse
 from .gate import GateConfig
 from .loop import methods, run
@@ -94,7 +94,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.json:
         print(
-            json.dumps(
+            report.dumps(
                 {
                     "wanted": str(args.wanted),
                     "unwanted": str(args.unwanted),
