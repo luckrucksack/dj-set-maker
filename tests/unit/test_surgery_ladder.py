@@ -212,3 +212,27 @@ def test_ladder_accepts_when_the_target_is_met() -> None:
     result = run(contaminated, unwanted, config=cfg, target_db=3.0, true_wanted=wanted,
                  true_unwanted=unwanted)
     assert result.converged or result.kept, "no rung accepted at a reachable target"
+
+
+# --------------------------------------------------------------- reporting resolution
+
+
+def test_the_reported_profile_is_24_bands_whatever_bands_select_with() -> None:
+    """`--bands` changes selection, not reporting. Pinned so nobody "fixes" it silently.
+
+    `loop` builds its numbers through `evaluate`, which defaults to 24 bands and was never
+    passed `config.n_bands`. Every published table is a 24-band profile, so changing this
+    would invalidate all of them at once — a deliberate re-pin, never a drive-by tidy-up.
+    """
+    from djset.surgery.loop import REPORT_BANDS
+
+    wanted, unwanted, _, contaminated = _pair()
+    for selecting_bands in (8, 16, 32):
+        result = run(
+            contaminated,
+            unwanted,
+            config=GateConfig(stft=StftConfig(), n_bands=selecting_bands),
+            budget=HarmBudget(),
+            target_db=None,
+        )
+        assert len(result.numbers.spectral_delta_db) == REPORT_BANDS == 24

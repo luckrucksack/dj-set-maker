@@ -71,6 +71,16 @@ from .wiener import WienerConfig, subtract
 
 __all__ = ["LadderResult", "Method", "Rung", "methods", "run"]
 
+REPORT_BANDS = 24
+"""Band resolution of every reported profile — a decision, not an accident.
+
+``evaluate`` defaults to 24 bands and was never passed ``config.n_bands``, so ``--bands``
+changed what the ladder *selected* while every reported profile stayed 24. That was harmless
+but unstated, and stating it is what stops the next reader from "fixing" the inconsistency and
+silently shifting every published table. Selection resolution and reporting resolution are
+deliberately different: the gate wants coarse bands, the numbers read better fine.
+"""
+
 
 @dataclass(frozen=True)
 class Method:
@@ -320,7 +330,7 @@ def run(
             after_bleed = bleed_of(audio)
             score = before_bleed - after_bleed
             numbers = evaluate(
-                audio, source, cfg=config.stft, with_bands=False,
+                audio, source, cfg=config.stft, with_bands=False, n_bands=REPORT_BANDS,
                 true_wanted=true_wanted, true_unwanted=true_unwanted,
             )
             # Two clocks. Wanted-material harm is cumulative, against `source`: measuring
@@ -377,7 +387,7 @@ def run(
         converged=converged,
         reason=reason,
         numbers=evaluate(
-            current, source, cfg=config.stft, with_bands=ground_truth,
+            current, source, cfg=config.stft, with_bands=ground_truth, n_bands=REPORT_BANDS,
             true_wanted=true_wanted, true_unwanted=true_unwanted,
         ),
         result=last_res,
