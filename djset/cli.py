@@ -262,6 +262,24 @@ def _build_parser() -> _DjsetArgumentParser:
     )
     loops_parser.set_defaults(command_name="loops")
 
+    # The second pass on a bed, as a pipeline stage of its own. A bed is a render input, so the
+    # stage that cleans it belongs to the committed CLI rather than to whichever driver built
+    # the batch (djset.mashup.bedclean, docs/surgery.md 7).
+    clean_parser = root_sub.add_parser(
+        "clean-bed",
+        parents=[common],
+        help="Second pass on a bed stem: remove the ghost of its own vocal stem",
+    )
+    clean_parser.add_argument("--bed", required=True, metavar="WAV",
+                              help="the instrumental / no_vocals stem")
+    clean_parser.add_argument("--vocal", required=True, metavar="WAV",
+                              help="the vocals stem it was separated from")
+    clean_parser.add_argument("--out", required=True, metavar="WAV",
+                              help="where to write the cleaned bed")
+    clean_parser.add_argument("--force", action="store_true",
+                              help="replace a bed a published render was made from")
+    clean_parser.set_defaults(command_name="clean-bed")
+
     return parser
 
 
@@ -303,7 +321,9 @@ def _infer_command_name(argv: list[str]) -> str:
         if arg.startswith("-"):
             continue
         tokens.append(arg)
-        if len(tokens) == 1 and tokens[0] in ("scan", "analyze", "show", "sequence", "loops"):
+        if len(tokens) == 1 and tokens[0] in (
+            "scan", "analyze", "show", "sequence", "loops", "clean-bed"
+        ):
             return tokens[0]
         if len(tokens) == 2 and tokens[0] in ("db", "models", "bench", "mix"):
             return f"{tokens[0]} {tokens[1]}"
@@ -648,6 +668,30 @@ def _cmd_show(
         return 0, schema_version, data, [], [], human
     finally:
         conn.close()
+
+
+def _cmd_clean_bed(
+    args: argparse.Namespace,
+) -> tuple[int, int, dict[str, Any], list[dict], list[dict], list[str]]:
+    """Clean a bed stem through surgery's wiener rung, and register what came out."""
+    from djset.mashup.bedclean import clean_bed_file
+
+    try:
+        report = clean_bed_file(args.bed, args.vocal, args.out, force=args.force)
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
+    human = [
+        f"cleaned {report['bed']} -> {report['out']}",
+        f"  rung kept: {', '.join(report['kept']) if report['kept'] else 'none'} "
+        f"({report['reason']})",
+        f"  sha256 {report['sha256'][:16]}",
+    ]
+    if not report["cleaned"]:
+        human.append(
+            "  NOTE: the bed was not cleaned -- the vocal stem is below the reference floor "
+            "or the rung was rejected. It renders as it was; the plan records why."
+        )
+    return 0, _SCHEMA_VERSION, report, [], [], human
 
 
 def _cmd_models_list(cfg: Config) -> tuple[int, int, dict[str, Any], list[dict], list[dict], list[str]]:
@@ -1127,6 +1171,8 @@ def _dispatch(
         # parser and prints its own envelope, so a nested parse here would double-print. Point
         # the caller at the supported form instead of half-emulating it.
         raise UsageError("call the loop finder as: djset loops … (its flags come after the word)")
+    if cmd == "clean-bed":
+        return _cmd_clean_bed(args)
     if cmd == "sequence":
         return _cmd_sequence(args, cfg)
     if cmd == "mix build":

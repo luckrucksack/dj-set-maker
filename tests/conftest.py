@@ -114,3 +114,23 @@ def run_cli(
         return code, None
 
     return _run
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _isolated_beds_index(tmp_path_factory: pytest.TempPathFactory):
+    """Keep the machine-wide *bed* registry out of the tests, for the same reason as renders.
+
+    `clean-bed` registers every bed it writes so a bed a published render was made from cannot be
+    silently replaced. A test that cleans a bed writes into the real registry unless told
+    otherwise, which would then refuse a real batch's bed for looking like a test fixture.
+    """
+    import os
+
+    path = tmp_path_factory.mktemp("beds-index") / "beds.json"
+    previous = os.environ.get("DJSET_BEDS_INDEX")
+    os.environ["DJSET_BEDS_INDEX"] = str(path)
+    yield path
+    if previous is None:
+        os.environ.pop("DJSET_BEDS_INDEX", None)
+    else:
+        os.environ["DJSET_BEDS_INDEX"] = previous

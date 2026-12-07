@@ -214,6 +214,12 @@ class Layer:
     # Read one channel of the source as a mono source: 0 = left, 1 = right, None = both.
     # On a ping-pong record this turns one file into two independent, clean sources.
     channel: int | None = None
+    # Path to the vocal stem this bed was separated from. Set it and the bed is cleaned through
+    # djset.surgery before anything is stretched -- the second pass that removes the ghost of the
+    # voice the separator left behind (djset.mashup.bedclean, docs/surgery.md 7). Leave it None
+    # for a bed that was already cleaned as a stem, which is what a *tiled* loop bed must be:
+    # tiling first would repeat the ghost at every loop point and leave the fit no reference.
+    debox: str | None = None
 
     def clock(self) -> Clock:
         return layer_clock(self.beats, self.bpm_hint)
@@ -686,6 +692,14 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
     bed_audio = _load(spec.bed.path, sr)
     lead_audio = _take_channel(lead_audio, spec.lead.channel)
     bed_audio = _take_channel(bed_audio, spec.bed.channel)
+    # Second pass on the bed, before any stretching: remove the ghost of its own vocal stem.
+    # A bed whose reference is too quiet to fit comes back unchanged with the reason recorded.
+    bed_clean: dict | None = None
+    if spec.bed.debox:
+        from djset.mashup.bedclean import clean_bed
+
+        vocal_audio = _take_channel(_load(spec.bed.debox, sr), spec.bed.channel)
+        bed_audio, bed_clean = clean_bed(bed_audio, vocal_audio, sr=sr)
     lead_clock = spec.lead.clock()
     bed_clock = spec.bed.clock()
 
@@ -890,6 +904,7 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
         "bed": {
             "label": spec.bed.label,
             "role": spec.bed.role,
+            "clean": bed_clean,
             "fitted_bpm": round(bed_clock.bpm, 3),
             "fit_residual_ms": round(bed_clock.residual_ms, 2),
             "db_bpm_hint": spec.bed.bpm_hint,

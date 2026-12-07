@@ -7,7 +7,8 @@
 > reasoning are in `docs/surgery.md` §7. What survives from this page is the *measurement*
 > (`band_bleed`, still band-limited for exactly the reason §1 gives) and the design lessons
 > below — read them as why the measurement looks the way it does, not as a description of the
-> engine. Beds are cleaned with `run(..., ladder=wiener_only)` now.
+> engine. Beds are cleaned with `djset clean-bed` / `Layer.debox`, which is
+> `run(..., ladder=wiener_only)` inside `djset/mashup/bedclean.py`.
 
 "Boxy" is the ear's word for a bed that is carrying a ghost. The stem model removes most of a
 vocal but leaves a filtered copy of it in the instrumental — measured across the corpus at a

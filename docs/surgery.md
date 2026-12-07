@@ -555,22 +555,32 @@ corrected at source and W4's `spectral_delta_db` fix re-measured through.
    `_active_frames` split, the cut moves the bed far more on vocal-active samples (−0.40 to
    −1.33 dB) than on vocal-silent ones (worst 0.47 dB, four of six ≤ 0.22). The bands were
    right and the moments were right; what remains is what the residue sounds like.
-5. **Not wired into the product, by anyone — including the de-box it replaced.** §7 records the
-   A/B verdict on where the ladder pays: the `wiener` rung alone for a bed, the full ladder when
-   the wanted stem is silence. What was published here in an earlier revision, and is false, is
-   that this module was "wired into `build.py` by W4 (`de6336c`)". Checked against the tree:
-   **no module under `djset/` imports `djset.surgery`**; the only `ladder=` call site in the
-   repository is this module's own CLI; `de6336c` never touched `build.py`; and `build.py`
-   contains no bleed removal of any kind. That claim came from a workstream report I did not
-   verify, which is the one thing this document is not allowed to do.
+5. **Wired into the product — after being claimed and not being.** The first revision of this
+   page said the ladder was "wired into `build.py` by W4 (`de6336c`)", and that was false: no
+   module under `djset/` imported `djset.surgery`, `de6336c` never touched `build.py`, and
+   `build.py` contained no bleed removal of any kind. The claim came from a workstream report
+   that was not checked against the tree, which is the one thing this document is not allowed to
+   do. The de-box was in the same position — imported only by its own test — so deleting it
+   (`b9fc429`) changed nothing at runtime, and that commit's "beds are cleaned with
+   `run(..., ladder=wiener_only)`" named a call site that did not exist.
 
-   The de-box was in the same position: `debox.py` was imported only by its own test, so
-   `b9fc429`'s deletion changed nothing at runtime — and its statement that "beds are cleaned
-   with `run(..., ladder=wiener_only)`" names both a call site and a symbol that do not exist
-   anywhere in the tree. The A/B numbers themselves stand, because both methods were measured
-   by calling them directly, which is a fair comparison. What does not stand is any claim that
-   either one is *currently* cleaning a bed. That is the open step, and it is now item 5's
-   whole content rather than a footnote to a finished one.
+   It exists now, in three places that are all one implementation:
+
+   * `djset/mashup/bedclean.py` — `clean_bed(bed, vocal)` is the second pass, and
+     `wiener_only_ladder()` is the rung from §7. One function, no second engine.
+   * `build_mashup` — `Layer.debox` names the vocal stem a bed was separated from; when it is
+     set the bed is cleaned through `clean_bed` before anything is stretched, and the plan
+     records the rung under `bed.clean`.
+   * `djset clean-bed --bed … --vocal … --out …` — the same pass as a pipeline stage, for beds
+     that are assembled (tiled) before they are rendered.
+
+   The ordering is deliberate and it is *not* "after assembly" for a loop bed: a tiled bed
+   repeats its source's ghost at every loop point, so the fit has no single reference to follow.
+   Clean the stem, then tile. A straight bed is equivalent either way, which is why `Layer.debox`
+   can do it inline.
+
+   The A/B numbers below stand regardless — both methods were measured by calling them directly,
+   which is a fair comparison. What changed is that the survivor is now what the renderer runs.
 
 ---
 
@@ -664,4 +674,7 @@ it — not banned as a method, and not kept alive as a second engine.
 `bed-rap-gthang-deboxed.wav` and `bed-muppets-rainbow-deboxed.wav` were produced by
 `subtract_ghost` before it was deleted, and slots 35–38 were rendered from them. They stay as
 shipped artifacts — a slot number may never come to mean a different pairing — and the round-7
-driver now refuses to overwrite either bed. Future beds go through `run(..., ladder=wiener_only)`.
+driver now refuses to overwrite either bed. Future beds go through `djset clean-bed` (or
+`Layer.debox` for a straight bed), which is `run(..., ladder=wiener_only)` inside
+`djset/mashup/bedclean.py` — one call site, tested from the render path
+(`tests/unit/test_mashup_bedclean.py`).
