@@ -24,6 +24,22 @@ from djset.mashup.debox import (
 SR = 44100
 
 
+def test_ghost_estimate_does_not_blow_up_at_the_file_edges() -> None:
+    """A Hann window cannot see the first and last samples; dividing by that overlap is not a
+    subtraction. Before the relative floor, a planted ghost came out at 12997x full scale in
+    bursts at both boundaries, with correct audio either side -- so clipping hid it and the
+    renders looked fine. The edge must stay inside the bed's own range."""
+    rng = np.random.default_rng(3)
+    n = SR * 2
+    voc = 0.3 * rng.standard_normal(n)
+    bed = 0.25 * rng.standard_normal(n) + 0.30 * voc  # a ghost worth subtracting
+    out, _ = subtract_ghost(bed, voc, SR, strength=1.0, smooth=81)
+    peak = float(np.abs(bed).max())
+    assert np.abs(out[:64]).max() < 2.0 * peak
+    assert np.abs(out[-64:]).max() < 2.0 * peak
+    assert np.abs(out).max() < 3.0 * peak
+
+
 def _noise(seed: int, n: int) -> np.ndarray:
     rng = np.random.default_rng(seed)
     return rng.standard_normal(n)

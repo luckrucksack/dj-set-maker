@@ -93,6 +93,20 @@ def test_spectral_delta_is_zero_for_an_identical_signal() -> None:
     assert max(abs(d) for d in deltas) < 0.01
 
 
+def test_spectral_delta_is_per_band_not_one_number_repeated() -> None:
+    """The profile has to separate a selective removal from a broadband one. Summing the whole
+    array before the log collapsed every band to the same value, which made the function unable
+    to answer the only question it is asked."""
+    sr, n = 44100, 44100
+    t = np.arange(n) / sr
+    low = 0.5 * np.sin(2 * np.pi * 200.0 * t)
+    high = 0.5 * np.sin(2 * np.pi * 8000.0 * t)
+    deltas = spectral_delta_db(low + 0.1 * high, low + high, n_bands=8)
+    assert abs(deltas[0]) < 1.5          # the band that did not move
+    assert deltas[-1] < -15.0            # the band that lost 20 dB
+    assert len({round(d, 1) for d in deltas}) > 2
+
+
 def test_evaluate_reports_bleed_only_when_ground_truth_is_given() -> None:
     wanted = _musiclike(10000, seed=11)
     unwanted = _musiclike(10000, seed=12)

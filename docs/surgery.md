@@ -357,3 +357,69 @@ recorded with their evidence; W8's withdrawn figure corrected at source.
    were measured for bleed; the ladder was run end-to-end on four pairings and in mechanism
    form on four more. A full suppression sweep across all 40 would be the next measurement, and
    it is a ~20 minute run, not a research problem.
+
+---
+
+## 7. The A/B against the hand-rolled de-box, on a bed
+
+The loop line already had a de-box (`djset/mashup/debox.py`) and asked whether this ladder
+should replace it. Same input both ways — `rap-gthang` pass-1 stems, wanted = `no_vocals`,
+unwanted = `vocals`, 30 s, 44.1 kHz stereo — so the only variable is the method.
+
+| configuration | bleed (300–5k) | reference-free margin | vocal-active Δ | vocal-silent Δ | worst band | time |
+|---|---|---|---|---|---|---|
+| pass-1 stems | −14.86 dB | −18.80 dB | — | — | — | — |
+| **de-box** (band-limited Wiener) | **−17.86 dB** (−3.00) | −23.50 dB | −0.04 dB | **−0.01 dB** | −0.19 dB | **1.0 s** |
+| ladder, `wiener` rung only | −16.37 dB (−1.51) | −23.13 dB | −0.20 dB | −0.01 dB | −0.09 dB | 2.5 s |
+| ladder, all rungs | −17.97 dB (−3.11) | **−25.30 dB** | −0.42 dB | −0.16 dB | −3.46 dB | 11.1 s |
+
+**Bleed is a tie** between the de-box and the full ladder. Everything that separates them is on
+the harm side.
+
+### The harm metric has to be split by vocal activity
+
+A broadband per-band delta cannot tell ghost removal from damage here: a rap vocal's fundamental
+sits at 100–300 Hz, so taking the ghost out of that range reads exactly like cutting the bed's
+bass. The de-box is band-limited to 300 Hz–5 kHz and therefore *cannot* show a loss there — its
+flat out-of-band profile is a consequence of its band limit, not evidence of selectivity.
+
+So the measurement splits frames by vocal energy: top quartile (singing) and bottom quartile
+(silent). Silent frames have no ghost to remove, so any change there is the method touching the
+bed itself. That is the number that decides it, and it is why the ladder's escalation is the part
+that costs:
+
+* **de-box** takes 3.00 dB of bleed for 0.01 dB of silent-frame change.
+* **ladder** takes 3.11 dB of bleed for 0.16 dB of silent-frame change, and one band at −3.46 dB.
+* The `wiener` rung alone takes half the bleed of either for the same 0.01 dB — it is the same
+  method as the de-box with a wider band and different smoothing, and it is *worse* on this
+  material than the band-limited fit.
+
+### Standing configuration
+
+* **Bed cleanup** (a bed that has to sit under a lead): the band-limited de-box, or the ladder's
+  `wiener` rung alone. Do not take the `bin`/`iter` escalation on a bed — it buys 1.6 dB of bleed
+  and 2.2 dB of margin for a measurable dulling of material nobody was singing over.
+* **A stem that has to be gone** (the wanted is silence, not music): the full ladder. There the
+  escalation's harm is the point.
+
+That is the ladder's own rule applied to the ladder: a rung that costs wanted material is
+abandoned *for that configuration*, and recorded with the numbers that justified it — not banned
+as a method.
+
+### Two bugs this A/B found
+
+1. **`spectral_delta_db` was returning one number repeated.** It computed per-band powers and
+   then summed the whole array before the log, so all `n_bands` values were identical. A profile
+   that cannot distinguish a selective removal from a broadband one cannot answer the only
+   question it is asked — and it is exactly the profile that would have shown the ladder's
+   −3.46 dB band. Fixed to sum per band; a test now pins that a band which did not move reads
+   ~0 dB while the band that lost 20 dB reads −20 dB.
+2. **The de-box's ghost estimate blew up at the file edges.** `_overlap_add` floored its
+   window-overlap normaliser at an absolute 1e-12; near a Hann window's zero the overlap sum is
+   around 1e-12, so the modified spectrum's residual was divided by ~nothing and came out at
+   **2328× full scale in seven bursts at the first and last milliseconds**. The audio either side
+   was correct and the bursts clipped, so the renders looked fine and the bug survived a shipped
+   batch. Fixed with a floor relative to the normaliser's own peak — where the window cannot see
+   the signal there is no ghost to subtract, so the estimate is zero and the bed is left alone.
+   Re-rendering the four loop slots after the fix reproduces them byte-identically: the cuts came
+   from the interior, which was never wrong.

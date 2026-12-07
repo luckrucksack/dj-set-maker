@@ -196,7 +196,10 @@ def spectral_delta_db(
     for ch in range(min(a.shape[1], b.shape[1])):
         pa = (np.abs(stft(a[:, ch], cfg)[:, :, 0]).astype(np.float64) ** 2).T @ bm
         pb = (np.abs(stft(b[:, ch], cfg)[:, :, 0]).astype(np.float64) ** 2).T @ bm
-        acc += _db(float(pa.sum()), float(pb.sum()))
+        # Per band. Summing the whole array first (as this did) collapsed the profile to one
+        # number repeated nb times -- every band reported the same delta, so the function could
+        # not tell a selective removal from a broadband one, which is the only thing it is for.
+        acc += 10.0 * np.log10((pa.sum(axis=0) + 1e-30) / (pb.sum(axis=0) + 1e-30))
     return tuple(float(x / max(1, min(a.shape[1], b.shape[1]))) for x in acc)
 
 
