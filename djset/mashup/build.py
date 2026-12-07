@@ -277,6 +277,28 @@ class MashupSpec:
             self.bed_ratio = (a // g, b // g)
 
 
+def placement_warning(residual_ms: float, label: str) -> str | None:
+    """How sure the renderer is about *when* this lead starts, in words a plan can carry.
+
+    A loose lead costs nothing in tempo -- an identity lead is never resampled -- so its grid
+    residual is spent entirely on the entry point. At 45 ms the downbeat is placed to within a
+    twelfth of a beat, which is what "sloppy and all over the place" sounds like. Below 20 ms
+    the placement sits inside the transient and there is nothing worth saying.
+
+    Deliberately a warning and not a gate. Across the ten verdicted renders the lead grid
+    separates keeps from rejects only weakly (AUC 0.86 on 21 pairs, driven by the two tightest
+    keeps; the 0-15 ms band splits 2 keep / 2 reject and Mansfield at 23.1 ms is a keeper in
+    the same band as four rejects). The number ranks a risk; it does not decide.
+    """
+    if residual_ms < 20.0:
+        return None
+    if residual_ms < 40.0:
+        return (f"lead grid {residual_ms:.1f} ms: {label} enters to about "
+                f"+/-{residual_ms:.0f} ms")
+    return (f"lead grid {residual_ms:.1f} ms is loose: {label} enters on a guess, and the "
+            f"render may sound unplaced")
+
+
 def _take_channel(audio: np.ndarray, channel: int | None) -> np.ndarray:
     """Return one channel of a stereo array as a mono-duplicated stereo array.
 
@@ -863,6 +885,7 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
             "stereo": spec.lead.stereo,
             "width": spec.lead.width,
             "channel": spec.lead.channel,
+            "placement_warning": placement_warning(lead_clock.residual_ms, spec.lead.label),
         },
         "bed": {
             "label": spec.bed.label,
