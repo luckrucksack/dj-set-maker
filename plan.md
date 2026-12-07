@@ -25,6 +25,45 @@ arranger)**, `models.md` (who builds what).
 
 ---
 
+## Product A is a recorded-mix studio — reframed 2026-12-07
+
+**This is a scope change, not a preference, and it invalidates the original framing.** Product A was
+described as a live DJ tool with a set builder attached. It is the other way round: it is a **studio
+for producing recorded mixes**, and the deck view is a secondary mode for auditioning material.
+
+What that changes, in one table:
+
+| | Old framing (live DJ tool) | Corrected framing (recorded-mix studio) |
+|---|---|---|
+| Primary output | an ordered playlist | a **rendered audio file** — a continuous mix |
+| Source of truth | the track list | the **Mix Project**: timeline, transitions, automation |
+| Time base | realtime, tolerant of imprecision | **bars on a master grid**, sample-accurate |
+| Failure mode | a bad blend, fixed next transition | an audible seam, a drift, a level jump — permanent in the file |
+| What must be exact | cue points | cue points **and** sample alignment, gain, true peak |
+| Live use | the product | a **secondary mode** — auditioning, not performing |
+
+**The three new entities.** `Set` is a selection and ordering of Recordings. `Mix Project` is the
+arrangement of that Set into a continuous mix — timeline positions, transition regions, tempo and key
+adjustments, gain/EQ automation, processing, render settings — and it is the **source of truth**. It is
+**non-destructive**: it references Assets and never modifies them. `Render` is one audio output of one
+Mix Project.
+
+One Set can produce several Mix Projects — a 45-minute cut, a 90-minute extended version, a version
+with longer transitions, a version with a different opener. Each project **snapshots its own order**,
+so editing the 90-minute version cannot silently rewrite the 45-minute one. That snapshot rule is a
+real design decision, not an implementation detail: without it, "one set, many projects" is a
+footgun.
+
+**Why this ordering is more expensive to get wrong than the old one.** In a live tool, a mis-modelled
+track is corrected on the fly. In a studio, the project file is the artifact the user keeps, edits for
+weeks, and re-renders. Getting identity or the project format wrong means the user's saved work stops
+opening. That is why the schema change came before another line of analyzer code.
+
+**What is unchanged by the reframe:** the engine/shell boundary, the CLI-with-`--json` surface, the
+adapter interface, every licence finding, the mashup taxonomy, and the sequencer's harmonic rules.
+
+---
+
 ## What a mashup is — corrected twice, and the second correction is the important one
 
 **Correction 1** (Chris, 2026-12-07): *"do you know what a mashup is? It is a specific thing, not just
@@ -477,79 +516,158 @@ regardless of how good the set order looks.
 
 ---
 
-## Phase 5 — Sequencer (the engine's product, still headless)
+## Phase 5 — Set, Mix Project, and transition intelligence
 
-Everything above is plumbing that already exists in the world. This is the part nobody has open
-sourced, and the reason the repo exists. Still no UI — this is engine work and it must be provable
-from a terminal before it's worth drawing.
+Still headless, still provable from a terminal. This is the part nobody has open-sourced, and the
+reason the repo exists.
 
-1. **`scorer.py`** — pairwise cost between two tracks: Camelot wheel distance, `|ΔBPM|`, energy
-   delta versus the target curve at that position, artist repetition penalty, vocal collision
-   penalty. Pure functions, fully testable, no I/O.
-2. **`search.py`** — beam search over the track graph with the scorer. ~200 lines. Dramatically
-   better than greedy nearest-neighbour and fast enough to be interactive.
-3. **`curve.py`** — a target energy curve (warm-up → build → peak → release), fitted by dynamic
-   programming on `(position, energy bucket)`. This is what makes a set feel *designed*.
-4. **`explain.py`** — the LLM picks among the top *k* candidates **with scores already computed**
-   and explains the choice. The model never emits an order itself; it will hallucinate a Camelot
-   relationship. Deterministic scorer enforces the rules, model adds judgment and narration.
-5. **Export** — M3U, rekordbox XML, and a YouTube Music playlist via `ytmusicapi`.
+### 5A — The Set and the Project
 
-**Harmonic rules the scorer must encode** (from MIK's own published harmonic-mixing material, read
-during research — this is the theory the product is selling, so get it right):
+- **`Set`** — an ordered selection of Recordings. Cheap, stable, shareable.
+- **`Mix Project`** — the arrangement: a **snapshot** of the set's order plus per-track tempo/key/gain
+  adjustments, transitions, and render settings. It references Assets by id **and content hash**; if
+  the file behind an id has been swapped for a different recording, opening the project must refuse
+  and say so rather than render different music.
+- **`.djsetproj`** — the project is a JSON document on disk; the DB row is a cache of it. A project
+  survives losing the database, diffs in git, and moves between machines because it carries hashes
+  and ids, never absolute paths.
 
-- same code (8A→8A) = perfect; ±1 same letter (8A→7A/9A) = the everyday move; letter flip
-  (8A→8B) = relative major/minor, always safe.
-- **Camelot +7 = +1 semitone** and **+2 = +2 semitones** — the "energy boost" jump. This is also the
-  *exact* transposition a mashup needs, which is why the sequencer and the mashup product share this
-  module rather than each having their own.
-- +4 (the "dissonant" trick) is a real move in MIK's teaching and should be a *low*-cost, high-risk
-  option, not a default.
+### 5B — Transition intelligence (its own subsystem, not a scorer footnote)
 
-**The same scorer answers the mashup question.** "Which two tracks will mash up at all?" is a pair
-compatibility score — key distance plus tempo distance plus structure overlap. Building it once, in
-`scorer.py`, means the mashup product doesn't invent a second, inconsistent notion of compatibility.
+A transition is where a recorded mix lives or dies, and it deserves a module rather than a term in a
+pairwise cost function. Inputs per side: beat grid and downbeats, sections in bars, key and section
+keys, energy, spectral profile, chord pace, vocal activity.
 
-**Verify:** build a 20-track set from a hand-picked pool, then listen to the first three
-transitions. If a key clash is audible, the scorer weights are wrong. Print the score of every
-transition next to the audio so a wrong-sounding blend has a number to blame.
+Outputs, per transition: **kind**, **start bar**, **length in bars**, gain automation, EQ moves, and
+the tempo/key plan. Rules it must encode:
+
+1. **Both ends must land on a downbeat.** A blend that starts mid-bar is audible immediately. The
+   overlap window is chosen so the incoming track's phrase boundary coincides with the outgoing one's.
+2. **Phrase-aligned lengths.** 8, 16 or 32 bars by default, because that is what the material is built
+   from. A 13-bar blend is a bug unless a section boundary demands it.
+3. **Key compatibility with transposition.** Same code, ±1 same letter, letter flip — and the
+   transposition that makes a distant pair work, computed at the best shift rather than at zero.
+4. **Tempo plan.** Prefer 1:1. Accept 2:1 and 3:2 (half-time and the triplet feel) as legitimate.
+   Beyond ±6 % pitch-preserving stretch, prefer a tempo ramp over a static stretch, and say so.
+5. **Never overlap two intelligible vocals.** Vocal activity overlap is a hard constraint, not a
+   penalty.
+6. **Energy must move in the intended direction** — the transition either holds or lifts; a drop into
+   a quieter track at the peak is flagged.
+
+Every transition stores **why**: the chosen start bar, the rejected alternatives, and which rule bound.
+An unexplainable transition is a bug, because the user will want to disagree with it and edit it.
+
+**The harmonic and compatibility maths is shared with the mashup product** (`scorer.py`), so there is
+one notion of "these tracks go together", not two that drift.
+
+### 5C — The sequencer proper
+
+`search.py` — beam search over the track graph with the scorer (~200 lines), far better than greedy
+nearest-neighbour and fast enough to be interactive. `curve.py` — a target energy curve (warm-up →
+build → peak → release) fitted by dynamic programming on `(position, energy bucket)`; this is what
+makes a set feel designed rather than sorted. `explain.py` — the model chooses among the top *k*
+candidates **whose scores are already computed** and explains the choice; it never emits an order
+itself, because it will hallucinate a Camelot relationship.
+
+**Harmonic rules, unchanged and not to be reopened:** same code = perfect; ±1 same letter = the
+everyday move; letter flip = relative major/minor, always safe; **Camelot +7 = +1 semitone** and
+**+2 = +2 semitones**; +4 is a real but low-cost, high-risk move.
+
+**Verify:** build a 20-track set, render the first three transitions, listen. If a key clash is
+audible the weights are wrong. Print every transition's score beside the audio so a wrong-sounding
+blend has a number to blame.
 
 ---
 
-## Phase 6 — The app shell (Tauri 2)
+## Phase 6 — The audio stack, the render, and the shell
 
-The shell is a view over the engine. Its job is to make the engine's output *feel* like a finished
-product, which is the bar Chris set ("looks, feels, and performs as well as the Mixed In Key
-product"). The interface spec — layout bands, deck anatomy, library columns, colour rules — is
-**`engines.md` §6**, described from MIK's own screenshots. Build to that spec; don't improvise a
-layout and hope.
+**This is the phase with real risk, because it is the part nobody on this project has built before.**
+It goes before the analysis deepening, not after, and the vertical slice (§SPEC 10) is its first cut.
 
-- **Tauri 2** (Apache-2.0), TypeScript front end, Rust where it matters. Why not Electron: it would
-  spend 250–450 MB of an 8 GB machine on a second Chromium that the OS already provides. Why not
-  SwiftUI yet: same engine-as-subprocess problem, 3× the waveform code, and the shell is replaceable
-  later *because* of the Phase 1 boundary.
-- **Two decks + crossfader.** Audio in Rust (`cpal`/`rodio`). Keylock via **Signalsmith Stretch**
-  (MIT, header-only C++, realtime, best 0.75×–1.5×) — this is what removes the GPL Rubber Band
-  dependency that would otherwise poison the repo.
-- **Library table**: virtualised rows (1000+ tracks must scroll at 60 fps), cover art, the columns
-  from `engines.md` §6.4, colour-coded Camelot chips where **hue = Camelot number, A and B share the
-  hue** — the single most important UI decision in MIK, because it lets you mix by colour without
-  reading the letter.
-- **Suggested-tracks pane beside the loaded deck** (not a modal, not another window). The suggestion
-  *is* the workflow.
-- **Waveforms on canvas**, with cue markers, the playhead, and the chord strip underneath.
-- **Tag editor** with dry-run/verify from Phase 3A surfaced as a diff you can see before committing.
-- **Every number shows its provenance** (`128.0ᴹ` / `128ᴸ` / `~124ᴵ`). This is the one place the
-  honesty rule becomes a visual language instead of a rule in a doc, and it's what makes the app
-  trustworthy rather than merely pretty.
+### 6A — Timeline, scheduling, and render
 
-**Verify:** open a 1,000-track library and scroll it; load two tracks and change tempo with keylock
-on; drag a track onto a deck; write tags and see the diff. If any of those stutters on this M1, the
-shell is wrong — not the machine.
+Everything is positioned in **bars on a master grid**, never seconds. That single decision makes tempo
+changes, half-time, and section reordering free, and it is the difference between an arranger and an
+audio editor.
+
+The render pipeline, in this order, once per output:
+
+1. **Decode once, at the master sample rate.** Resample each source **exactly once** with a
+   high-quality resampler (soxr VHQ). Resampling twice is audible; it is also the most common silent
+   quality bug in tools like this.
+2. **Gain staging in float, per track, relative — not absolute.** Normalising every track to one
+   target destroys the energy arc of the set. Tracks are matched to *each other* through the
+   transition, and the master loudness is set once, at the end.
+3. **Stretch/transpose** (Signalsmith Stretch, MIT, header-only) per track at the planned ratio,
+   **anchored at the transition**, not applied globally. Global stretch accumulates drift; anchored
+   stretch does not.
+4. **Sum in float64** with headroom, apply automation (gain, EQ) as a continuous curve sampled per
+   block, then the master chain.
+5. **Dither only when reducing word length.** 24-bit master output: no dither. 16-bit delivery: TPDF
+   dither at 1 LSB, fixed seed. Noise shaping off by default (it is audible on quiet passages and
+   should be an explicit choice, not a default).
+6. **Measure, don't assume.** True peak is measured with 4× oversampling on the finished file, not
+   predicted from the float buffer.
+
+**The render quality contract** — every render reports these, and the values are measured on the
+output file:
+
+| Property | Default | Why |
+|---|---|---|
+| Sample rate | 44 100 Hz | CD/DJ standard; 48 000 available for video |
+| Bit depth | 24-bit | master headroom; 16-bit available with dither |
+| Dither | none at 24-bit; TPDF at 16-bit | dithering a 24-bit render adds noise for nothing |
+| True peak ceiling | −1.0 dBTP | survives lossy re-encode overshoot; measured at 4× oversampling |
+| Integrated loudness | −14 LUFS streaming / −9 club, chosen per project | one number, stated, not silently "normalised" |
+| Continuity | gapless, sample-accurate | no inserted silence, no seam re-encode, no fade-to-zero between tracks |
+| Determinism | identical checksum for identical input | see below |
+
+**Repeatable renders are a hard requirement, not a nicety.** Same project + same settings must produce
+a byte-identical file. That forces: a fixed dither seed, a deterministic resampler, fixed summation
+order (no unordered thread accumulation), and no timestamps inside the container. A render that
+differs run to run is a bug even when it sounds fine — `render-nondeterministic` is a failure exit
+code, and the test suite runs every render twice and compares checksums.
+
+**Continuity is measured, not asserted.** `djset render verify` reports `gap_ms` (longest span below a
+silence threshold inside the seam), `seam_click` (sample-to-sample discontinuity at the join relative
+to local RMS), `true_peak_db`, and `lufs`. A mix that "sounds continuous" but has a 12 ms gap fails.
+
+### 6B — The shell
+
+The shell is a view over the engine and must make it feel finished — that is Chris's bar. The
+interface spec is `engines.md` §6.
+
+- **Tauri 2** (Apache-2.0), TypeScript front end, Rust where it matters. Not Electron: 250–450 MB of a
+  second Chromium on an 8 GB machine.
+- **A timeline as the primary view**, not two decks. Stem-less in v1: whole tracks as lanes, with
+  transition regions drawn as the objects they are, editable by dragging their edges in bars.
+- **A deck view as a secondary mode** for auditioning — load two tracks, change tempo with keylock,
+  hear whether a transition works, then place it on the timeline. This is the honest place for the
+  live-tool surface, and it is where it belongs: auditioning, not performing.
+- **Library table** virtualised (1000+ tracks at 60 fps), colour-coded Camelot chips where **hue =
+  Camelot number and A/B share the hue** — the single most important UI decision MIK got right.
+- **Every number shows its provenance** (`128.0ᴹ` / `128ᴸ` / `~124ᴵ`), and **every energy shows both
+  numbers** when a human has adjusted it (`7ᴹ · 8ʰ`).
+- **Jobs are visible.** A queue pane with progress and cancel, because a 25-minute stem pass is not a
+  spinner.
+
+**Verify:** open a 1 000-track library and scroll it; drag a transition's edge and see it snap to bars;
+render and watch the job report real progress; cancel mid-render and confirm no partial file is left
+behind.
 
 ---
 
 ## Phase 7 — Mashup product (separate app, same engine)
+
+**What the reframe changes here: Product B now inherits far more than the old plan gave it.** It no
+longer just borrows stems, downbeats and the pair scorer — it inherits the whole **audio platform**:
+the bar-locked timeline, gain/EQ automation, the transition scheduler, the render chain with its
+quality contract and determinism guarantee, and the `.djsetproj` project format. That is the real
+payoff of building the audio stack for Product A, and it means Product B's genuinely new work is
+narrower than previously estimated: **multi-lane arrangement, stem-aware mixing, and the mashup-specific
+scorer terms** — not a second engine.
+
+
 
 Only after the sequencer works. **Read `mashups.md` before building any of this** — it is the spec, and
 it is the document that corrected this phase from a two-deck tool into an arranger. Output is a
@@ -670,26 +788,57 @@ Ardour's source to learn scheduling is fine; copying it is not.
 
 ---
 
-## Build order, honestly
+## Build order — the vertical slice, and why the old order was wrong
 
-The temptation is to build the pipeline top to bottom, then the UI, then the mashup. That order is
-wrong now that there are two products.
+**The old order (store → identify → analyze → sequence → UI) is dead.** It front-loads the parts we
+already know how to do — schema, detectors, CLI plumbing — and defers the parts we have never done:
+the audio stack. A CLI-only sequencer cannot reveal a seam click, a drift, or a level jump. Those
+problems only appear when audio actually plays, and finding them after the analysis work is finished
+means rebuilding on a foundation that was never tested under load.
 
-1. **Engine, headless, provable.** Store → identify → analyze → sequence, all from the CLI, all with
-   the verification gates in each phase. No UI. This is where the risk is, and it's where a wrong
-   choice is cheap to reverse.
-2. **Set maker shell.** Tauri over the working engine. The engine does not change; if it has to, the
-   boundary was wrong and that's worth knowing before there's a second product on top.
-3. **Mashup arranger.** Same engine, new shell, new output type — a timeline, not two decks
-   (`mashups.md` §7). It inherits stems, downbeats, sections, chord pace and the compatibility scorer
-   for free, which is the payoff for building the engine first. The one thing it cannot inherit is
-   arrangement, because that is the human's job.
+So: **a thin vertical slice through the whole product first.**
 
-And within step 1, the same shortcut still applies: get **20–50 tracks analyzed early**, even by
-hand-typing BPM and key into a CSV. Hand-typed values are `lookup` provenance, which the Dual mode
-schema already carries, so the shortcut is legitimate and honestly labelled. Build the sequencer
-against that immediately — the sequencer is the differentiator, and the only part whose quality is a
-matter of taste rather than a library call.
+> import 20 real recordings → crude sequence → place them on a mix timeline → one beat-aligned
+> overlapping transition → render a continuous mix → play it back
+
+### Why the slice is the right first move
+
+- It exercises **every boundary** — decode, identity, tempo, timeline, render, playback — at the
+  cheapest possible point, when everything is still a stub.
+- It produces **one real artifact**: a mix you can listen to. That is a far better compass than a
+  passing test suite, because the failure modes here are audible.
+- It forces the **project format** to exist before it is load-bearing. The `.djsetproj` document is
+  the thing users keep; designing it after a UI exists means designing it around the UI.
+- It makes the **job model** necessary on day one, because a render is the first operation long
+  enough to be interrupted.
+
+### The slice, then depth
+
+1. **Slice** (SPEC §10.1, ten checkable conditions): 20 recordings → set → project → one beat-aligned
+   overlap → render → repeatable checksum → verify → playback. Nothing else.
+2. **Depth on analysis** — richer tempo (alternatives, changes, local tempo), section-level key,
+   vocal activity, the three energy outputs. All additive to the schema, none of it blocking.
+3. **Transition intelligence** — the rule set from Phase 5B, replacing the slice's single hard-coded
+   blend with a planner that explains itself.
+4. **Sequencer** — beam search and the energy curve over the same scorer.
+5. **Shell** — the timeline, then the audition decks.
+6. **Mashup arranger** — inherits the audio platform and needs no new engine work for timeline,
+   automation, rendering or project persistence.
+
+### What the slice is allowed to be crude about
+
+Sequence quality, analysis depth, and UI polish. What it is **not** allowed to be crude about: the
+schema, the project format, and render determinism. Those three are the things that are expensive to
+change once a user has saved work.
+
+### The one real blocker
+
+The slice needs **20 real recordings** and this machine has no local library. Synthesised fixtures
+cannot validate an audio stack — the failures we are hunting only occur on real material. Acceptable
+resolutions, in order: Chris points the tool at 20 files he owns; or 20 CC-licensed recordings are
+downloaded into a gitignored `corpus/` with their licences recorded (downloaded, never committed,
+never redistributed — same rule as model weights); or the slice runs on fewer and the report says how
+many and why. Running the slice on synthetic audio and calling it validation is forbidden.
 
 ## What not to build
 
