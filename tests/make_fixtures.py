@@ -14,6 +14,15 @@ import soundfile as sf
 SR = 22050
 OUT = pathlib.Path(__file__).with_name("fixtures")
 
+# Encoded containers the decoder tests need, derived from the synthesised WAVs. Audio cannot be
+# committed, so these are built on demand. `a_minor.flac` is the A-minor progression, not an
+# arbitrary click track — the name is a claim the content keeps.
+DERIVED = [
+    ("click128.mp3", "click128.wav", ["-c:a", "libmp3lame", "-b:a", "128k"]),
+    ("click128.m4a", "click128.wav", ["-c:a", "aac", "-b:a", "128k"]),
+    ("a_minor.flac", "prog_am_120.wav", ["-c:a", "flac"]),
+]
+
 _PC = {"C": 0, "C#": 1, "D": 2, "D#": 3, "E": 4, "F": 5, "F#": 6,
        "G": 7, "G#": 8, "A": 9, "A#": 10, "B": 11}
 
@@ -109,6 +118,37 @@ def write(name: str, x: np.ndarray) -> None:
     print(f"  {name:22} {len(x)/SR:6.2f}s peak={float(np.max(np.abs(x))):.6f}")
 
 
+def derive() -> None:
+    """Encode the container/codec fixtures the decoders are tested against.
+
+    These cannot be committed (AGENTS.md forbids audio in the repo) and cannot be synthesised
+    directly, so they are derived from the WAVs with ffmpeg. Each one exists because a test
+    needs it: `click128.mp3` and `a_minor.flac` for the three-format scan, `click128.m4a` for
+    the three m4a decode paths.
+
+    Loud on purpose. Without this step the derived files simply do not exist, and the failure
+    surfaces as four `FileNotFoundError`s in tests whose names say nothing about fixtures.
+    """
+    import shutil
+    import subprocess
+
+    targets = [t for t, _, _ in DERIVED]
+    ffmpeg = shutil.which("ffmpeg")
+    if ffmpeg is None:
+        raise SystemExit(
+            f"ffmpeg is required to build {', '.join(targets)} but is not on PATH. "
+            "Install it (brew install ffmpeg) — the m4a/mp3/flac decode paths cannot be "
+            "tested without it."
+        )
+    for target, source, args in DERIVED:
+        subprocess.run(
+            [ffmpeg, "-y", "-loglevel", "error", "-i", str(OUT / source), *args,
+             str(OUT / target)],
+            check=True,
+        )
+        print(f"  {target:22} derived from {source}")
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     print(f"writing fixtures to {OUT}")
@@ -133,6 +173,8 @@ def main() -> None:
 
     # Silence, for the too-few-beats error path.
     write("silence_2s.wav", np.zeros(2 * SR, dtype=np.float32) + 1e-6)
+
+    derive()
 
 
 if __name__ == "__main__":

@@ -244,6 +244,12 @@ suppressed: median +17.6 dB, min -0.0, max +27.1 over 12 cases
 wanted level: worst -1.31 dB over 12 cases
 ```
 
+The bench also runs clean under `-W error::RuntimeWarning`, with every warning promoted to an
+error and none fired — no divide-by-zero in the Wiener ratio, no invalid value in the log of a
+masked band, no overflow in the projections. Worth pinning because the estimator divides
+spectra: a silent bin is a division by zero waiting to happen, and `λ` in the Wiener fit is
+exactly what stops it. Two runs of the same command also reproduce these numbers to the digit.
+
 | case | before | after | suppressed | level | worst band |
 |---|---|---|---|---|---|
 | voc←rap-rebirth g=0.05 | −18.6 | −41.0 | **+22.4** | −0.07 | −33.9 |
