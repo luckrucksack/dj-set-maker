@@ -12,6 +12,27 @@ from djset.config import Config
 from djset.store import db
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _isolated_renders_index(tmp_path_factory: pytest.TempPathFactory):
+    """Keep the machine-wide render slot registry out of the tests.
+
+    The registry is one file for the whole machine, keyed by slot number, so a test that renders
+    a slot writes into the *real* one unless told otherwise. That is exactly what happened: a
+    pytest run registered "a", "b", "out", "p0" and "p1" into
+    ~/Music/djset-mashups/renders.json, and the cleanup nearly took slot 05 with it.
+    """
+    import os
+
+    path = tmp_path_factory.mktemp("renders-index") / "renders.json"
+    previous = os.environ.get("DJSET_RENDERS_INDEX")
+    os.environ["DJSET_RENDERS_INDEX"] = str(path)
+    yield path
+    if previous is None:
+        os.environ.pop("DJSET_RENDERS_INDEX", None)
+    else:
+        os.environ["DJSET_RENDERS_INDEX"] = previous
+
+
 @pytest.fixture(scope="session")
 def fixtures_dir() -> Path:
     """Return the path to tests/fixtures, generating the audio if it is not there.
