@@ -34,6 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from djset.surgery import GateConfig, HarmBudget, StftConfig, run
 from djset.surgery.bleed import MIN_REFERENCE_DB, bleed_margin, reference_level_db
+from djset.surgery.residue import analyse as residue_analyse
 from djset.surgery.report import plain as _plain, write_json as _write_json
 
 STEMS = Path.home() / "Music" / "djset-mashups" / "stems" / "htdemucs"
@@ -71,6 +72,18 @@ def sweep_one(
     after = bleed_margin(result.audio, vocals, cfg=cfg.stft)
 
     bands = result.numbers.spectral_delta_db
+    # Dominance answers "was that deep band damage, or the band being cleaned?" without ground
+    # truth: `dominance` is the energy-weighted unwanted fraction of the source in that band, so
+    # > 0.5 means removing it was the job. It does not say the removal is artifact-free — only
+    # the ear can — but it rules out gutting a wanted-dominant band.
+    # Dominance must be measured at the profile's own resolution: `loop` builds its numbers
+    # with `evaluate`'s default n_bands=24 regardless of `--bands`, which only changes what the
+    # ladder SELECTS. Measuring dominance at cfg.n_bands mixed two tables and indexed out of
+    # range on four of six stems.
+    res = residue_analyse(bed, vocals, cfg=cfg.stft, n_bands=len(bands))
+    dom = [b.dominance for b in res.bands]
+    deepest = int(np.argmin(bands)) if bands else None
+    deep = [i for i, x in enumerate(bands) if x < -3.0]
     row |= {
         "margin_before_db": before,
         "margin_after_db": after,
@@ -78,6 +91,10 @@ def sweep_one(
         "level_db": result.numbers.level_delta_db,
         "removed_db": result.numbers.removed_db,
         "worst_band_db": min(bands) if bands else None,
+        "worst_band_hz": [res.bands[deepest].lo_hz, res.bands[deepest].hi_hz] if deepest is not None else None,
+        "worst_band_dominance": dom[deepest] if deepest is not None else None,
+        "deep_bands": len(deep),
+        "deep_bands_unwanted_dominant": sum(1 for i in deep if dom[i] > 0.5),
         "path": result.path(),
         "converged": bool(result.converged),
         "seconds": secs,
@@ -88,14 +105,22 @@ def sweep_one(
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Ladder over the whole stem cache.")
     ap.add_argument("--seconds", type=float, default=30.0, help="audio per stem")
-    ap.add_argument("--bands", type=int, default=16)
+    ap.add_argument("--bands", type=int, default=16,
+                    help="bands the ladder selects with; the reported profile is always 24")
     ap.add_argument("--limit", type=int, default=0, help="first N stems only")
+    ap.add_argument("--only", default="", help="comma-separated stem names")
     ap.add_argument("--json", type=Path, default=None)
     args = ap.parse_args(argv)
 
     cfg = GateConfig(stft=StftConfig(sample_rate=44100), n_bands=args.bands)
     budget = HarmBudget()
     folders = stem_sets(STEMS)
+    if args.only:
+        want = {s.strip() for s in args.only.split(",") if s.strip()}
+        folders = [f for f in folders if f.name in want]
+        missing = want - {f.name for f in folders}
+        if missing:
+            raise SystemExit(f"no such stem set: {sorted(missing)}")
     if args.limit:
         folders = folders[: args.limit]
     print(f"corpus sweep — {len(folders)} stem sets, {args.seconds:.0f}s each\n")
@@ -115,8 +140,8 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"  {folder.name:<26} margin {row['margin_before_db']:+6.1f} → "
                 f"{row['margin_after_db']:+6.1f} ({row['suppressed_db']:+5.1f})  "
-                f"level {row['level_db']:+6.2f}  worst band {row['worst_band_db']:+6.2f}  "
-                f"{row['path']}"
+                f"level {row['level_db']:+6.2f}  worst band {row['worst_band_db']:+6.2f} dB "
+                f"({row['worst_band_dominance']:.3f} unwanted)  {row['path']}"
             )
 
     ok = [r for r in rows if "error" not in r and not r["refused"]]
@@ -136,6 +161,14 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"wanted level: worst {min(lvl):+.2f} dB, median {statistics.median(lvl):+.2f} dB")
         print(f"worst single band: {min(worst):+.2f} dB" if worst else "")
+        deep = sum(int(r["deep_bands"]) for r in ok)
+        targeted = sum(int(r["deep_bands_unwanted_dominant"]) for r in ok)
+        if deep:
+            print(
+                f"bands deeper than -3 dB: {deep}, of which unwanted-dominant: {targeted} "
+                f"({100.0 * targeted / deep:.0f}%) — a deep band that was mostly the unwanted "
+                f"stem is the job, not damage"
+            )
         over = [r["stem"] for r in ok if float(r["level_db"]) < -budget.max_total_loss_db - 0.05]
         print(f"over the {budget.max_total_loss_db} dB cap: {over or 'none'}")
         quiet = [r["stem"] for r in ok if float(r["suppressed_db"]) < 0.5]

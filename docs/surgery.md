@@ -45,8 +45,12 @@ boolean that emits the report on stdout, so redirect it. `--out` is what writes 
 stem. Getting that wrong costs an exit 2 and no output, which is how this section came to
 exist.
 
-`--bands` changes what the `band` rung selects, so numbers from different values are not
-comparable. 24 is the default and what most tables here use; 16 is what the benches use.
+`--bands` changes which bands the `band` and `iter` rungs *select*, not how the result is
+*reported*: `loop` builds its numbers through `evaluate`, whose band profile defaults to 24 and
+is not passed `config.n_bands`. So the profile in every table here is 24 bands whatever
+`--bands` says, and two runs with different `--bands` are comparable in their reported profile
+but not in the path they chose. Worth knowing before comparing a table to a run: the numbers
+match, the method may not.
 
 ---
 
@@ -365,9 +369,26 @@ cache, full 30 s, whole ladder, wanted = the bed and unwanted = the vocal stem:
 
 suppressed:  median +8.7 dB, min +4.6, max +12.4
 wanted level: worst -0.89 dB, median -0.31 dB
+worst single band: -7.54 dB
+bands deeper than -3 dB: 24, of which unwanted-dominant: 24 (100%)
 over the 3 dB cap: none
 did nothing (<0.5 dB): none
 ```
+
+That `worst single band` figure used to be an accusation with no way to try it: the sweep has
+no ground truth, so it could not say whether a band that lost 7.5 dB lost bleed or bed. The
+last line settles it without ground truth. For every band the ladder cut, the sweep records the
+*source's* unwanted dominance there — `residue.BandStat.dominance`, the energy-weighted
+unwanted fraction, 0..1 — so a deep cut in a band that was 99 % vocal is the job being done,
+and a deep cut in a band that was 20 % vocal would be damage. Across the 37 measured stems, 24
+bands were cut by more than 3 dB and **all 24 were unwanted-dominant** (0.955 … 0.999 at the
+deepest band on each stem). Six stems own those 24 bands: `scala-creep` 8, `cheese-everlong` 4,
+`paragons-tide` 4, `rap-rappers-delight` 3, `tricky-hell` 3, `rap-gthang` 2.
+
+Scope, because this is a number that could be over-read: it rules out gutting a
+*wanted-dominant* band, which was the actual open risk. It does not prove the removal is
+artifact-free *inside* an unwanted-dominant band — a mask can hit a band that was 96 % vocal
+and still leave musical noise behind. Only the ear settles that (§6 item 1).
 
 The refusal set is exactly the four from the floor analysis — `rap-shook`, `floyd-days`,
 `mulatu-yekermo`, `neworder-blue-monday` — so the guard's boundary is stable as the corpus
@@ -488,11 +509,19 @@ W4's `spectral_delta_db` fix re-measured through.
    the ceiling. The end-to-end bench shows where it would matter: `voc←blondie-tide` starts at
    −17.5 dB of real bleed, the worst of the eight, and no amount of masking changes what pass
    1 handed us.
-4. **Six stems carry a band deeper than −3 dB** (worst `scala-creep` at −7.54 dB), and the
+4. ~~**Six stems carry a band deeper than −3 dB** (worst `scala-creep` at −7.54 dB), and the
    sweep cannot say whether that band was unwanted or damage, because it has no ground truth.
    The dominance-scoped budget says those bands were unwanted-dominant, and W4's §7
    vocal-active/silent split is the instrument that would check it on real material. Until
-   that check exists, "no band worse than −3 dB" is an assertion, not a measurement.
+   that check exists, "no band worse than −3 dB" is an assertion, not a measurement.~~
+   **Answered by measurement, not by the split.** Dominance needs no ground truth, so the
+   sweep now reports it per band: of the 24 bands the ladder cut by more than 3 dB across the
+   37 measured stems, **24 were unwanted-dominant** (0.955 … 0.999). Those bands were the
+   cleaning target, not the record. The claim "no band worse than −3 dB" is retired and
+   replaced by the claim that matters and is now measured: no band that was mostly *bed* was
+   cut hard. W4's split is still worth running — it would catch artefacts *inside* an
+   unwanted-dominant band, which dominance cannot see — but it is no longer the only thing
+   standing between this claim and an assertion.
 5. **Wired into `build.py` by W4** (`de6336c`), not by this workstream, and §7 records W4's A/B
    verdict on where the ladder pays: the `wiener` rung alone for a bed, the full ladder when
    the wanted stem is silence. That scoping came from measuring this module, not from
