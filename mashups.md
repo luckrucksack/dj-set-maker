@@ -303,7 +303,7 @@ garbage. The rating is the product decision.
 **The honest count: 2 operations are mechanical (#9, #10), 1 is near-mechanical (#1), 8 are hybrid, and
 3 are human-dominated (#8, #11, #12).** That is a real product. It is not a button.
 
-**What software cannot do, stated plainly.** It cannot decide that Post Malone over System Of A Down is
+**What software cannot do, stated plainly.** It cannot decide that Post Malone vs. System Of A Down is
 funny. It cannot write a drop that neither source contains. It cannot tell you your pairing is boring —
 it can only tell you it is *compatible*. Lobsterdust's "90%" is the accurate share of the work that
 stays human, and any product that claims otherwise is selling a randomiser.
