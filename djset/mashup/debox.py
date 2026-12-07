@@ -95,7 +95,16 @@ def _frames(x: np.ndarray, nfft: int, hop: int) -> np.ndarray:
 
 
 def _overlap_add(spec: np.ndarray, nfft: int, hop: int, length: int) -> np.ndarray:
-    """Inverse of `_frames`, normalised by the actual window overlap so nothing is scaled."""
+    """Inverse of `_frames`, normalised by the actual window overlap so nothing is scaled.
+
+    The normaliser is floored *relative to its own peak*, not at an absolute epsilon. A Hann
+    window goes to zero at the frame edges, so the first and last few samples of a file have an
+    overlap sum around 1e-12; dividing a modified spectrum's residual by that amplified it to
+    2328x full scale in seven bursts of up to 24 samples, all at the file boundaries. The audio
+    either side was correct, so clipping hid it and the renders survived -- but the ghost
+    estimate there is 1/w^2 of nothing. Where the window cannot see the signal there is no ghost
+    to subtract, so the honest answer is zero and the caller leaves the bed alone.
+    """
     frames = np.fft.irfft(spec, nfft, axis=1) * _window(nfft)
     out = np.zeros(length + nfft, dtype=np.float64)
     norm = np.zeros(length + nfft, dtype=np.float64)
@@ -104,7 +113,7 @@ def _overlap_add(spec: np.ndarray, nfft: int, hop: int, length: int) -> np.ndarr
         s = i * hop
         out[s : s + nfft] += frames[i]
         norm[s : s + nfft] += w2
-    norm[norm < 1e-12] = 1.0
+    norm = np.maximum(norm, max(1e-3 * float(norm.max()), 1e-12))
     return (out / norm)[:length]
 
 
