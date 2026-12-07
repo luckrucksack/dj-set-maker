@@ -247,6 +247,21 @@ def _build_parser() -> _DjsetArgumentParser:
     taste_report.add_argument("--verbose", action="store_true", help="Show the raw values")
     taste_report.set_defaults(command_name="taste report")
 
+    # The loops finder ships its own parser (djset.loops.__main__ shares this envelope and
+    # contract), so `loops` is registered for discovery and forwarded whole. main() delegates
+    # to it *before* parse_args when it is the first word — this stub exists so root --help
+    # lists it, and dispatch rejects the exotic flag-first order with the correct form.
+    loops_parser = root_sub.add_parser(
+        "loops", help="Loop/break finder (forwards to the djset.loops CLI)"
+    )
+    loops_parser.add_argument(
+        "loops_args",
+        nargs=argparse.REMAINDER,
+        metavar="…",
+        help="arguments passed through to the loop finder",
+    )
+    loops_parser.set_defaults(command_name="loops")
+
     return parser
 
 
@@ -288,7 +303,7 @@ def _infer_command_name(argv: list[str]) -> str:
         if arg.startswith("-"):
             continue
         tokens.append(arg)
-        if len(tokens) == 1 and tokens[0] in ("scan", "analyze", "show", "sequence"):
+        if len(tokens) == 1 and tokens[0] in ("scan", "analyze", "show", "sequence", "loops"):
             return tokens[0]
         if len(tokens) == 2 and tokens[0] in ("db", "models", "bench", "mix"):
             return f"{tokens[0]} {tokens[1]}"
@@ -1107,6 +1122,11 @@ def _dispatch(
         return _cmd_models_fetch(args, cfg)
     if cmd in ("bench run", "bench report"):
         return _cmd_bench(args, cfg)
+    if cmd == "loops":
+        # Reachable only for a flag-first order (`djset --db X loops …`): the finder owns its
+        # parser and prints its own envelope, so a nested parse here would double-print. Point
+        # the caller at the supported form instead of half-emulating it.
+        raise UsageError("call the loop finder as: djset loops … (its flags come after the word)")
     if cmd == "sequence":
         return _cmd_sequence(args, cfg)
     if cmd == "mix build":
@@ -1169,6 +1189,14 @@ def main(argv: list[str] | None = None) -> int:
         return _first_run()
     json_mode = "--json" in raw_argv
     command_name = _infer_command_name(raw_argv)
+
+    if raw_argv and raw_argv[0] == "loops":
+        # Single delegation point: the finder owns its flags and prints its own envelope (or
+        # human lines), so forwarding the whole tail keeps `djset loops` equal to
+        # `python -m djset.loops` with exactly one print path.
+        from djset.loops.__main__ import main as _loops_main
+
+        return _loops_main(raw_argv[1:])
 
     parser = _build_parser()
     try:
