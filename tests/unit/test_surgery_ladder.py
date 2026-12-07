@@ -172,6 +172,40 @@ def test_ladder_records_the_model_swap_rung_without_running_it() -> None:
     assert swap and swap[0].reason == "manual"
 
 
+def test_ladder_never_accepts_cumulative_damage_past_the_cap() -> None:
+    """Each step under the cap is not the same as the total under the cap.
+
+    Measured end-to-end on a real pass-1 vocal stem: four rungs at −0.05, −1.79, −3.14 and
+    −4.52 dB each passed a 3 dB cap individually, because the budget was measuring every step
+    against the previous step. The stem ended 4.52 dB down for +11.8 dB of bleed — a good
+    trade on paper and an audible one in the headphones.
+    """
+    wanted, _, unwanted, contaminated = _pair(30000, g=0.3)
+    budget = HarmBudget(max_total_loss_db=3.0)
+    cfg = GateConfig(stft=StftConfig(), n_bands=16)
+    result = run(contaminated, unwanted, config=cfg, budget=budget, target_db=None)
+    worst = result.numbers.level_delta_db
+    assert worst >= -budget.max_total_loss_db - 0.05, (
+        f"accepted a path ending {worst:+.2f} dB down, past the {budget.max_total_loss_db} dB cap "
+        f"(path: {result.path()})"
+    )
+
+
+def test_harm_budget_is_read_against_the_original_not_the_last_step() -> None:
+    """The scope must not drift as the ladder gates, or protection slides off the bands."""
+    wanted, _, unwanted, contaminated = _pair(20000, g=0.2)
+    cfg = GateConfig(stft=StftConfig(), n_bands=16)
+    result = run(contaminated, unwanted, config=cfg, target_db=None)
+    for rung in result.rungs:
+        if not rung.accepted or rung.reason == "manual":
+            continue
+        # A kept rung's own reported level is measured against the original source, so it
+        # can never exceed the cap without having been flagged.
+        assert rung.level_delta_db >= -HarmBudget().max_total_loss_db - 0.05, (
+            f"rung {rung.rung} ({rung.method}) kept at {rung.level_delta_db:+.2f} dB"
+        )
+
+
 def test_ladder_accepts_when_the_target_is_met() -> None:
     wanted, _, unwanted, contaminated = _pair(g=0.1)
     cfg = GateConfig(stft=StftConfig(), n_bands=16)

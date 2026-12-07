@@ -53,15 +53,39 @@ _EPS = 1e-20
 VOCAL_BAND_HZ = (300.0, 5000.0)
 BASS_BAND_HZ = (40.0, 150.0)
 
-MIN_REFERENCE_DB = -40.0
-"""How quiet the reference may be before the measurement is meaningless.
+MIN_REFERENCE_DB = -30.0
+"""How quiet the reference may be, relative to the bed, before the fit is meaningless.
 
-Measured need, not caution: ``rap-shook/vocals.wav`` in the corpus is −77.8 dBFS — the
-separator returned near-silence for that excerpt. Against it the Wiener fit happily
-"explained" the bed and reported −8.3 dB of bleed with a 20 dB margin over chance, and the
-suppressor then subtracted noise from a clean bed. Every number in that run was fiction.
-A reference 40 dB under the stem it is being fitted into carries no content to find, and
-the honest answer is "not measurable", not a number.
+Set from the corpus distribution, not by eye. Measured across all 40 stem sets
+(``reference_level_db``: the reference's 300-5000 Hz energy against the bed's, so the
+number is level-invariant — a quiet vocal in a quiet bed reads the same as a loud one in a
+loud bed), the population is cleanly bimodal:
+
+    degenerate    rap-shook -59.9, floyd-days -59.2, mulatu-yekermo -49.0,
+                  neworder-blue-monday -41.8
+    healthy       coconut-dummies -8.9 ... paragons-tide +8.8   (36 stems)
+
+The gap between the loudest degenerate and the quietest healthy stem is **32.8 dB**, and
+the floor sits near its middle: 11.8 dB below the quietest healthy stem, 18.2 dB above the
+loudest degenerate one.
+
+Why not the −40 dB this started as: −40 also refused the right four stems, but it cleared
+``neworder-blue-monday`` by only 1.8 dB. A rule that gives the right answer with 1.8 dB of
+margin is a coincidence, not a threshold — one slightly quieter real stem flips it. −30 is
+the same decision with margin on both sides.
+
+What the guard is really asking is not "is this stem real" but **"can it do anything"**.
+``neworder-blue-monday`` is the case that proves the difference: its peak is −16.1 dBFS and
+it has real content, but at −41.8 dB relative to the bed even a *perfect* subtraction could
+change at most 0.007 % of the bed's band energy. The surgery cannot matter there, and the
+fit at that SNR is dominated by whatever noise the stem contains. If that stem is quiet
+because the separator failed on it, that is a separator problem — the ``model_swap`` rung —
+not something a mask or a subtraction can fix.
+
+``rap-shook`` is the case that made the guard necessary: its vocal stem is −77.8 dBFS
+because the 30 s excerpt is instrumental, not because the separation failed. Against it the
+Wiener fit "explained" the bed and reported −8.3 dB of bleed with a 20 dB margin over
+chance, then subtracted noise from a clean bed. Every number in that run was fiction.
 """
 
 

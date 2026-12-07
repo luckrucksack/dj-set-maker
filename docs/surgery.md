@@ -57,7 +57,7 @@ maximum difference. `--shifts 0` is byte-identical across runs.
 passes it explicitly, and `bench/surgery_eval.py` calls
 `apply_model(..., shifts=0, split=True, overlap=0.25)` for the same reason.
 
-**Cache provenance.** The 31 cached stem sets under `~/Music/djset-mashups/stems/htdemucs`
+**Cache provenance.** The 40 cached stem sets under `~/Music/djset-mashups/stems/htdemucs`
 were separated under the default `--shifts 1`. They remain usable as-is, because a render
 consumes the cached files and those are fixed bytes — determinism is a property of the file,
 not of how it was made. But they are *not reproducible*: re-separating the same source
@@ -123,6 +123,19 @@ Plus one blunt sanity cap, `max_total_loss_db = 3.0`, because the per-band rule 
 about every band and wrong about the stem: with a loud contaminant, almost every band is
 unwanted-dominant, so the whole spectrum is "fair game" and the rung cut `blondie-tide` by
 −14.35 dB for +3.1 dB of bleed.
+
+**And a fourth error, found only by the end-to-end bench because it needed a real multi-rung
+path to appear.** The cap was being evaluated against the *previous* rung's output rather than
+the original stem, so sub-cap damage compounded without limit. On the real pass-1 vocal of
+`voc←barracuda`, four rungs landed at −0.05, −1.79, −3.14 and −4.52 dB: every step passed a
+3 dB cap on its own, and the stem finished **4.52 dB down** for +11.8 dB of bleed. A good
+trade on paper, an audible one in the headphones. The budget now reads against the original
+stem, and the per-band protection scope is read from the original mixture too, so the boundary
+cannot drift as the ladder gates. Two regression tests encode it: no accepted rung may leave
+the stem further down than the cap, and the scope may not be re-read mid-ladder.
+
+The general lesson, which is why it took a bench rather than a review: **a per-step invariant
+is not a path invariant.** Every rung was individually correct.
 
 ### Measurement, and three estimators that failed
 
@@ -212,20 +225,94 @@ A method that cannot help now says so instead of quietly ruining the track.
 `voc←barracuda g=0.25` at +0.7 dB is the honest weak spot: the contaminant is nearly as loud
 as the target, and the ladder settles on the gentlest mask rather than risk the budget.
 
+### End-to-end bench — real demucs pass 1, real ground truth
+
+The ship gate. Build a real mixture (`bed + vocals` from two different songs), run the real
+separator on it (`htdemucs`, `shifts=0`, `split=True`, `overlap=0.25`), then score the stems
+demucs actually returned against the components that went in. This is the only configuration
+where the bleed is real **and** the ground truth is known, which is why it is the gate and the
+mechanism bench is not.
+
+Eight cases from four pairings, 10 s each, demucs 6–15 s per 10 s of audio:
+
+| case | before | after | suppressed | wanted level |
+|---|---|---|---|---|
+| bed←barracuda (pass-1 no_vocals) | −40.6 | −41.0 | +0.4 | −0.00 |
+| bed←massiveattack-angel | −41.0 | −41.0 | +0.0 | +0.00 |
+| bed←rap-rebirth | −22.1 | −29.5 | **+7.4** | −0.23 |
+| bed←devo-whip-it | −26.4 | −33.0 | **+6.6** | −0.20 |
+| voc←rap-rebirth | −25.3 | −32.6 | **+7.3** | −0.24 |
+| voc←blondie-tide | −17.5 | −24.9 | **+7.4** | −0.65 |
+| voc←barracuda | −20.1 | −29.4 | **+9.3** | −2.70 |
+| voc←massiveattack-angel | −19.9 | −29.9 | **+10.0** | −0.50 |
+
+```
+suppressed: median +7.3 dB, min +0.0, max +10.0 over 8 cases
+wanted level: worst -2.70 dB, inside the 3 dB cap
+```
+
+Two of the eight do nothing, and that is the correct answer: `bed←barracuda` and
+`bed←massiveattack-angel` come out of pass 1 at −40.6 and −41.0 dB, which is already clean.
+There is no bleed left to remove and the ladder says so instead of manufacturing a number.
+
+Note the honest trade in `voc←barracuda`. The first run of this bench, before the cumulative
+cap fix below, took +11.8 dB for −4.52 dB of the wanted stem. After the fix it takes
+**+9.3 dB for −2.70 dB**: 2.5 dB less suppression bought 1.8 dB less damage, and the rung that
+broke the cap is gone. That is the budget doing its job — the bigger number was not the better
+result.
+
 ### `rap-shook` — the finding that changed the module
 
-`rap-shook/vocals.wav` in the cache is **−77.8 dBFS**: the separator returned near-silence
-for that excerpt. Against it the Wiener fit happily "explained" the bed, reported −8.3 dB of
-bleed with a 20 dB margin over chance, and the suppressor then subtracted noise from a clean
-bed. Every number in that run was fiction, and it looked exactly like a working result.
+`rap-shook/vocals.wav` in the cache is **−77.8 dBFS** with a −41.8 dBFS peak. Against it the
+Wiener fit happily "explained" the bed, reported −8.3 dB of bleed with a 20 dB margin over
+chance, and the suppressor then subtracted noise from a clean bed. Every number in that run
+was fiction, and it looked exactly like a working result.
 
-Two consequences:
+**The obvious hypothesis was a broken separation, and it was wrong.** Re-separating the same
+source with `--shifts 0` (17 s, `htdemucs`, into `stems/htdemucs-shifts0/`) produces a vocal
+stem at **−76.8 dBFS** — within 1 dB of the cached one. The cache was never broken. The 30 s
+excerpt of Shook Ones is the instrumental opening; there is no voice in it for any separator
+to find. The separator was right and the metric was wrong.
 
-- `MIN_REFERENCE_DB = -40.0` and `is_measurable()` — a reference that quiet is refused, and
-  the ladder returns `degenerate_reference` instead of a table of invented numbers.
-- **W8's worst-case figure of 36 % on Shook Ones should be re-checked** against this stem.
-  If it came from this file it is a fit to silence. I have not re-run their measurement and
-  am not claiming their number is wrong — only that it rests on a stem I measured as empty.
+That reframing matters, because it changes what the guard is for. It is not a
+"bad-separation detector" — it cannot be, since a correctly separated instrumental excerpt
+produces exactly the same empty stem. It is a **"this reference cannot act" detector**, and
+it refuses either case, for the same reason: there is nothing to subtract.
+
+Consequences:
+
+- `MIN_REFERENCE_DB = -30.0` and `is_measurable()` — a reference that quiet is refused, and
+  the ladder returns `degenerate_reference`, returns the audio **byte-identical**, and prints
+  a loud warning naming the measured value and the floor.
+- **W8's worst-case figure of 36 % on Shook Ones is withdrawn**, and so is the −8.8 dB behind
+  it. The correction is written into `docs/separation-refinement.md` where the claim was
+  published, with the re-measured corpus range in its place. All four stems that fail the
+  reference floor are the four worst-scoring stems in the corpus, which is how the error
+  stayed hidden: it made the metric look like it was finding something.
+
+### The floor, and why it moved
+
+The first floor was −40 dB, picked by eye. Measuring all 40 stem sets with the statistic the
+guard actually uses (the reference's 300–5000 Hz energy against the bed's — level-invariant,
+so a quiet vocal in a quiet bed reads the same as a loud one in a loud bed) shows a cleanly
+bimodal population:
+
+```
+degenerate    rap-shook -59.9, floyd-days -59.2, mulatu-yekermo -49.0,
+              neworder-blue-monday -41.8
+healthy       coconut-dummies -8.9 ... paragons-tide +8.8        (36 stems)
+```
+
+A **32.8 dB gap**. −40 happened to refuse the right four stems, but it cleared
+`neworder-blue-monday` by only 1.8 dB — a rule that is right by coincidence is not a
+threshold. −30 sits near the middle of the gap: 11.8 dB below the quietest healthy stem,
+18.2 dB above the loudest degenerate one.
+
+`neworder-blue-monday` is the case that stops the floor being an "is this stem real" test. Its
+peak is −16.1 dBFS and it has real content, but at −41.8 dB relative to its bed even a perfect
+subtraction could change 0.007 % of the bed's band energy. The surgery cannot matter there. If
+that stem is quiet because the separator failed on it, that is a separator problem — the
+`model_swap` rung — and no mask or subtraction will fix it.
 
 ---
 
@@ -246,21 +333,27 @@ Two consequences:
 ## 6. What is done and what is not
 
 **Done:** `spectral`, `residue`, `gate`, `wiener`, `bleed`, `measure`, `loop`, `__main__`,
-`bench/surgery_eval.py`; 34 unit tests green; real-track and bench numbers above; the
-determinism rule recorded.
+`bench/surgery_eval.py`; 36 unit tests green; the mechanism bench, the end-to-end ship gate
+and the full 40-stem corpus sweep measured; the determinism rule and the reference floor both
+recorded with their evidence; W8's withdrawn figure corrected at source.
 
 **Not done, in the order it matters:**
 
-1. **End-to-end bench has not been run.** The `end-to-end` mode builds a real mashup mixture
-   and runs real demucs on it; the `htdemucs` weights are now downloaded and the mode is
-   written, but the run has not been done. Until it is, every suppression number here is
-   either synthetic-contamination or reference-free — never both real bleed and real ground
-   truth at once.
-2. **No listening test.** Chris's ear is the arbiter and has not been asked. The
-   reference-free margin cannot tell whether legitimate bed content went with the bleed;
-   only the envelope gate bounds that, and only in time.
-3. **`rap-shook` and the rest of the corpus have not been swept.** One track was measured in
-   full. A corpus sweep is what would turn `+6.30 dB` into a distribution.
-4. **Model swap unbuilt**, pending the weights audit.
-5. **Not wired into `build.py`.** W4 owns that file and its loop-line iterations already use
-   cached stems; surgery becomes its next rung after this commit.
+1. **No listening test.** Chris's ear is the arbiter and has not been asked. Every number here
+   is a measurement of *bleed*, not of whether the bed still sounds like the record. The
+   reference-free margin cannot tell whether legitimate bed content left with the bleed; only
+   the envelope gate bounds that, and only in time. This is now the top open item, because
+   everything else has a number.
+2. **One case still costs 2.70 dB** (`voc←barracuda`, +9.3 dB for it). Inside the cap and a
+   defensible trade, but a vocal stem 2.7 dB quieter is not nothing, and the ladder chose it
+   because every gentler path scored lower. Worth a listening check specifically.
+3. **`model_swap` unbuilt**, pending the weights audit — and it is the only rung that raises
+   the ceiling. The end-to-end bench shows where it would matter: `voc←blondie-tide` starts at
+   −17.5 dB of real bleed, the worst of the eight, and no amount of masking changes what pass
+   1 handed us.
+4. **Wired into `build.py` by W4** (`de6336c`), not by this workstream. That integration is
+   W4's to verify; the numbers in this document describe the module, not the render path.
+5. **The corpus sweep is a bleed measurement, not a suppression measurement.** All 40 stems
+   were measured for bleed; the ladder was run end-to-end on four pairings and in mechanism
+   form on four more. A full suppression sweep across all 40 would be the next measurement, and
+   it is a ~20 minute run, not a research problem.

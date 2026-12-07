@@ -51,8 +51,44 @@ copy of the vocal stem**. That is the definition of bleed, and it needs no refer
 | median bleed | **−16.9 dB** re the instrumental's vocal band |
 | chance floor (vocal fitted against a *different* track's instrumental) | −29.5 dB |
 | median margin over chance | **12.2 dB** |
-| worst in the corpus | rap-shook, **−8.8 dB** (36 % of the vocal band is a ghost of the voice) |
-| best in the corpus | cheese-everlong, −27.8 dB (0.4 dB over chance — effectively clean) |
+| ~~worst in the corpus: rap-shook, −8.8 dB (36 %)~~ | **INVALID — see the correction below** |
+| worst in the corpus, measured against stems with a usable reference | cheese-everlong, **−25.6 dB** |
+| best in the corpus | cheese-everlong was refitted at −27.8 dB (0.4 dB over chance — effectively clean) |
+
+> **CORRECTION (W11, measured).** The "worst in the corpus" line above said *rap-shook,
+> −8.8 dB, 36 % of the vocal band is a ghost of the voice*. **That number is invalid and has
+> been withdrawn.** `rap-shook/vocals.wav` is −77.8 dBFS with a −41.8 dBFS peak: the 30 s
+> excerpt is instrumental, so the separator correctly put nothing in the vocal stem. There
+> was no voice to be a ghost of. The 36 % figure is a fit to silence.
+>
+> This was not a one-off. Re-running the same metric across all 40 stem sets with a
+> reference-sanity floor (`MIN_REFERENCE_DB = −30` in `djset/surgery/bleed.py`) shows the
+> four stems that fail the floor are **the four worst-scoring stems in the corpus**:
+>
+> | stem | bleed reading | reference, relative to the bed |
+> |---|---|---|
+> | rap-shook | −8.3 dB | −59.9 dB |
+> | floyd-days | −9.3 dB | −59.2 dB |
+> | mulatu-yekermo | −15.6 dB | −49.0 dB |
+> | neworder-blue-monday | −8.9 dB | −41.8 dB |
+>
+> Every one is empty or near-empty: `floyd-days` and `mulatu-yekermo` are instrumental
+> excerpts, `rap-shook` is an instrumental excerpt, and `neworder-blue-monday`'s vocal sits
+> 41.8 dB under its bed. **The worst bleed numbers in the corpus are all artefacts of fitting
+> an empty reference.** The real spread across the 37 stems that carry a usable reference is
+> **−25.6 dB (cheese-everlong, worst) to −11.4 dB (cocteau-carolyn, best), median −17.3 dB.**
+>
+> **What survives.** The median (−16.9 dB here, −17.3 dB on the re-run — 0.4 dB apart, well
+> inside method noise), the 12.2 dB margin over chance, and the headline conclusion that
+> bleed is a uniform tax on every render rather than a discriminator between pairings. All of
+> those rest on the bulk of the corpus, and 36 of 40 stems were never in question.
+>
+> **The lesson, and it is the reusable part.** A *large margin over chance* was treated here
+> as evidence of a strong finding; on an empty reference it is the signature of the failure,
+> because noise beats an unrelated control easily. The tell was inside this document the
+> whole time — rap-shook had the highest margin in the corpus (22.8 dB) *and* the worst bleed.
+> A real bleed cannot be both. Any metric whose answer improves as its input approaches
+> silence needs a sanity floor on that input, not just a confidence figure on the output.
 
 **Read that as: on a typical record, about 14 % of the bed's vocal-band amplitude is a filtered
 copy of the vocal we removed**, against 3.4 % expected by chance. That is the thing Chris is
@@ -64,13 +100,19 @@ band split of what was being removed showed **87 % of it in 40–80 Hz**: that w
 leaking into the instrumental, it was the rhythm section appearing in *both* stems, i.e. bass and
 kick leaking into the vocals stem. A different artefact with a different severity. Band-limiting
 to the vocal range before fitting is what makes the number mean "the voice is still there".
+*(The rap-shook instance of this is invalid for the separate reason in the correction above —
+its reference stem is empty — but the 87 % bass reading was taken on other stems and the lesson
+stands: a broadband fit measures the rhythm section, not the voice.)*
 
-**And the finding that changes the plan: bleed does not explain any verdict.** The bed with the
-highest margin, rap-shook (22.8 dB), is slot 15 — but tricky-hell (17.7 dB) is the bed for two
-*keeps* and two rejects, and pixies-gigantic (15.4 dB) is the bed of keeper 003 while rap-cantaloop
-(10.2 dB) is the bed of rejected slot 12. Bleed is a **uniform quality tax on every render**, not a
-discriminator between pairings. Which is the strongest possible argument for fixing it: it improves
-everything, and no amount of pairing math can compensate for it.
+**And the finding that changes the plan: bleed does not explain any verdict.** tricky-hell
+(17.7 dB margin) is the bed for two *keeps* and two rejects, and pixies-gigantic (15.4 dB) is
+the bed of keeper 003 while rap-cantaloop (10.2 dB) is the bed of rejected slot 12. Bleed is a
+**uniform quality tax on every render**, not a discriminator between pairings. Which is the
+strongest possible argument for fixing it: it improves everything, and no amount of pairing
+math can compensate for it.
+*(This paragraph originally cited rap-shook's 22.8 dB margin as the corpus's highest. That
+margin is withdrawn with the bleed figure it came from — see the correction above. The
+conclusion rests on the three pairings named here, all of which carry usable references.)*
 
 ## 3. The second pass, measured [measured]
 

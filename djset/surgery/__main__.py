@@ -146,6 +146,18 @@ def main(argv: list[str] | None = None) -> int:
     print(ladder.table())
     print()
     print(f"  path: {ladder.path()}  ({ladder.reason}, converged={ladder.converged})")
+    if ladder.reason == "degenerate_reference":
+        # Loud on purpose. The failure this guards against is not a crash, it is a
+        # plausible-looking table: against rap-shook's empty vocal stem the fit reported
+        # −8.3 dB of bleed with a 20 dB margin and then subtracted noise from a clean bed.
+        # A quiet line here would let that through.
+        print()
+        print("  " + "!" * 74)
+        print("  WARNING: REFUSED — the unwanted stem carries no usable reference signal.")
+        print(f"           {ladder.rungs[0].setting}")
+        print("           Nothing was changed; the stem is returned untouched.")
+        print("           A bleed number from this pairing would be fiction, not measurement.")
+        print("  " + "!" * 74)
     print(
         f"  wanted level {ladder.numbers.level_delta_db:+.2f} dB, "
         f"removed {ladder.numbers.removed_db:+.1f} dB of the stem, "
