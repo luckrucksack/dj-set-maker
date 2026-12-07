@@ -23,6 +23,12 @@ class Provenance(str, Enum):
 
 @dataclass(slots=True)
 class Track:
+    """A recording together with one of its assets.
+
+    `track_id` is retained as the name callers already use; it is the **recording** id.
+    `asset_id` is the file that currently carries it.
+    """
+
     track_id: str
     path: Path
     content_hash: str | None = None
@@ -35,6 +41,12 @@ class Track:
     mtime_ns: int | None = None
     added_at: str = ""
     updated_at: str = ""
+    asset_id: str | None = None
+
+    @property
+    def recording_id(self) -> str:
+        """The recording this file carries. The durable identity; the file is incidental."""
+        return self.track_id
 
 
 @dataclass(slots=True)
@@ -45,6 +57,15 @@ class Attribute:
     source: str  # "<analyzer>:<version>[:<strategy>]"
     confidence: float | None = None
     run_id: str | None = None
+    # Measurement and verification are different axes (SPEC §3.3): what produced the
+    # value, and what independently confirmed it. Neither is implied by the other.
+    analyzer: str | None = None
+    analyzer_version: str | None = None
+    input_fingerprint: str | None = None
+    verification_status: str = "unverified"
+    scope: str = "recording"
+    scope_start_ms: int | None = None
+    scope_end_ms: int | None = None
 
 
 @dataclass(slots=True)

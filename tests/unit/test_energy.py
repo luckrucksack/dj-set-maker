@@ -115,7 +115,12 @@ def test_energy_monotonic_loudness(
         track_ids.append(tid)
         queries.insert_track(
             db_conn,
-            Track(track_id=tid, path=tmp_path / f"loud_{idx:02d}.wav"),
+            # A measured attribute must be able to name the bytes it was measured from.
+            Track(
+                track_id=tid,
+                path=tmp_path / f"loud_{idx:02d}.wav",
+                content_hash=f"sha256:loud-{idx:02d}",
+            ),
         )
         y = _make_pulse_signal(amp=amp, sr=sr)
         feats = energy_mod.features(y, sr, beat_period_s=0.5)
@@ -142,7 +147,11 @@ def test_energy_bounds(db_conn: sqlite3.Connection, tmp_path: Path) -> None:
         tid = f"trk-bounds-{idx:02d}"
         queries.insert_track(
             db_conn,
-            Track(track_id=tid, path=tmp_path / f"bounds_{idx:02d}.wav"),
+            Track(
+                track_id=tid,
+                path=tmp_path / f"bounds_{idx:02d}.wav",
+                content_hash=f"sha256:bounds-{idx:02d}",
+            ),
         )
         amp = float(rng.uniform(0.01, 0.9))
         freq = float(rng.uniform(110.0, 660.0))

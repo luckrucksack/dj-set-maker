@@ -40,9 +40,12 @@ def test_schema_version_mismatch(
     db_conn: sqlite3.Connection,
     run_cli,
 ) -> None:
-    """Test 20: schema_version='2' raises SchemaVersionMismatch and CLI exits 3."""
+    """Test 20: an unknown schema_version raises SchemaVersionMismatch and the CLI exits 3.
+
+    '3' is used because '1' and '2' are both readable now: '1' is migrated, '2' is current.
+    """
     db_conn.execute(
-        "UPDATE schema_meta SET value = '2' WHERE key = 'schema_version'"
+        "UPDATE schema_meta SET value = '3' WHERE key = 'schema_version'"
     )
     db_conn.commit()
 

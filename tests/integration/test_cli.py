@@ -75,11 +75,11 @@ def test_json_envelope_shape(
 
 
 def test_db_init_creates_schema(db_path: Path, run_cli) -> None:
-    """Test 24: db init creates all expected tables and schema_version='1'."""
+    """Test 24: db init creates the v2 tables and records schema_version='2'."""
     code, payload = run_cli(["db", "init", "--json"])
     assert code == 0
     assert payload["ok"] is True
-    assert payload["data"]["schema_version"] == 1
+    assert payload["data"]["schema_version"] == 2
 
     conn = db.connect(db_path)
     try:
@@ -89,19 +89,37 @@ def test_db_init_creates_schema(db_path: Path, run_cli) -> None:
                 "SELECT name FROM sqlite_master WHERE type = 'table'"
             ).fetchall()
         }
+        views = {
+            row["name"]
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'view'"
+            ).fetchall()
+        }
         assert {
             "schema_meta",
-            "track",
+            "recording",
+            "asset",
+            "release",
+            "release_track",
+            "recording_relation",
+            "identity_evidence",
+            "attribute",
+            "v_attribute_resolved",
             "analysis_run",
-            "track_attribute",
+            "job",
             "library_stats",
             "cue",
             "model_licence",
-        }.issubset(tables)
+            "mix_set",
+            "mix_set_item",
+            "mix_project",
+            "mix_transition",
+            "render",
+        }.issubset(tables | views)
         ver = conn.execute(
             "SELECT value FROM schema_meta WHERE key = 'schema_version'"
         ).fetchone()["value"]
-        assert ver == "1"
+        assert ver == "2"
     finally:
         conn.close()
 

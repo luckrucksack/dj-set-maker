@@ -136,9 +136,15 @@ distinguish a **musical change** (radio edit → extended mix: different structu
 from a **mastering change** (original → remaster: same performance and timing, cues *do* transfer).
 That distinction is why this is an edge table rather than a boolean on the Recording.
 
-### 3.2 Schema — `djset/store/schema.sql` (verbatim)
+### 3.2 Schema — `djset/store/schema.sql` (verbatim; the file is the source of truth,
+this block is generated from it, and `tests/unit/test_schema_v2.py` asserts the invariants)
 
 ```sql
+-- djset schema v2 — Recording / Asset / Release, evidence-based attributes, jobs, projects.
+-- NOT YET WIRED INTO db.py. This file exists so the model is executable and testable before
+-- any code depends on it. See SPEC-phase1.md §3 for the reasoning behind every constraint.
+-- Load with: sqlite3 <db> < schema_v2.sql
+
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
 
@@ -212,7 +218,7 @@ CREATE TABLE IF NOT EXISTS asset (
   recording_id    TEXT REFERENCES recording(recording_id) ON DELETE SET NULL,
   path            TEXT NOT NULL,                -- absolute, resolved
   path_key        TEXT NOT NULL,                -- normalised path; NOT unique (relocation history)
-  content_hash    TEXT NOT NULL,                -- sha256 of file bytes
+  content_hash    TEXT,                         -- sha256 of file bytes; NULL = not yet hashed
   decoded_hash    TEXT,                         -- sha256 of decoded PCM (catches container-only diffs)
   size_bytes      INTEGER NOT NULL,
   mtime_ns        INTEGER NOT NULL,
@@ -224,9 +230,10 @@ CREATE TABLE IF NOT EXISTS asset (
   duration_ms     INTEGER,
   added_at        TEXT NOT NULL,
   last_seen_at    TEXT NOT NULL,
-  missing_since   TEXT,                         -- set by scan when the path disappears
-  CHECK (recording_id IS NOT NULL OR missing_since IS NOT NULL
-         OR added_at IS NOT NULL)               -- orphan assets are allowed, silently not
+  missing_since   TEXT                          -- set by scan when the path disappears
+  -- An asset may be unlinked (recording_id NULL) while its identity is unresolved; `identify`
+  -- links it or leaves it visible as unlinked. No constraint forces a link, because forcing one
+  -- would mean inventing a Recording to point at.
 );
 CREATE INDEX IF NOT EXISTS idx_asset_recording ON asset(recording_id);
 CREATE INDEX IF NOT EXISTS idx_asset_hash      ON asset(content_hash);
@@ -279,7 +286,7 @@ CREATE TABLE IF NOT EXISTS attribute (
   verified_by        TEXT,
   verified_at        TEXT,
   superseded_by      TEXT REFERENCES attribute(attr_id),
-  run_id             TEXT,
+  run_id             TEXT REFERENCES analysis_run(run_id) ON DELETE SET NULL,
   CHECK (provenance <> 'measured' OR (analyzer IS NOT NULL AND input_fingerprint IS NOT NULL)),
   CHECK (scope <> 'section' OR (scope_start_ms IS NOT NULL AND scope_end_ms IS NOT NULL))
 );
@@ -301,6 +308,7 @@ CREATE TABLE IF NOT EXISTS analysis_run (
   analyzer         TEXT NOT NULL,
   analyzer_version TEXT NOT NULL,
   params_hash      TEXT NOT NULL,
+  params_json      TEXT,
   job_id           TEXT REFERENCES job(job_id) ON DELETE SET NULL,
   status           TEXT NOT NULL CHECK (status IN ('ok','error','skipped')),
   error_code       TEXT,
@@ -310,7 +318,8 @@ CREATE TABLE IF NOT EXISTS analysis_run (
   finished_at      TEXT,
   duration_ms      INTEGER
 );
-CREATE INDEX IF NOT EXISTS idx_run_cache ON analysis_run(recording_id, analyzer, params_hash, status);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_run_cache
+  ON analysis_run(recording_id, analyzer, analyzer_version, params_hash);
 
 -- ---------------------------------------------------------------------------
 -- Cues live on the Recording, so they survive an asset swap
@@ -436,6 +445,30 @@ CREATE TABLE IF NOT EXISTS model_licence (
   accepted_at   TEXT NOT NULL,
   accepted_by   TEXT
 );
+
+CREATE VIEW IF NOT EXISTS v_attribute_resolved AS
+WITH ranked AS (
+  SELECT a.*,
+         ROW_NUMBER() OVER (
+           PARTITION BY recording_id, name, scope, COALESCE(scope_start_ms, -1)
+           ORDER BY
+             CASE verification_status
+               WHEN 'human_verified'   THEN 0
+               WHEN 'machine_verified' THEN 1
+               WHEN 'unverified'       THEN 2
+               ELSE 3 END,                              -- disputed ranks last, never silently wins
+             CASE provenance
+               WHEN 'measured' THEN 0
+               WHEN 'lookup'   THEN 1
+               ELSE 2 END,
+             COALESCE(confidence, 0) DESC,
+             measured_at DESC,
+             attr_id                                  -- deterministic tie-break
+         ) AS rn
+  FROM attribute a
+  WHERE superseded_by IS NULL
+)
+SELECT * FROM ranked WHERE rn = 1;
 ```
 
 ### 3.3 Invariants the store enforces (not the caller)
@@ -513,8 +546,13 @@ The v1 schema had `track`, `track_attribute`, `analysis_run`, `cue`, `library_st
 `model_licence`, `schema_meta` with `schema_version = 1`.
 
 **`djset db migrate` performs a one-way, idempotent import and leaves the old tables in place** as
-`legacy_track`, `legacy_track_attribute`, `legacy_cue` (renamed, not dropped — the audit trail is the
-whole point of the provenance discipline).
+`legacy_track`, `legacy_track_attribute`, `legacy_analysis_run`, `legacy_cue`,
+`legacy_library_stats`, `legacy_model_licence` — **renamed, not dropped**, because the audit trail is
+the whole point of the provenance discipline. It runs inside one transaction: rename, create, copy,
+verify, commit, or roll back entirely.
+
+**v1 ids are reused as v2 ids.** `track_id` becomes `recording_id`, `run_id` is preserved, cue order
+is preserved. Nothing that referenced a v1 row can dangle, and a user's old ids keep working.
 
 For each `track` row:
 
@@ -532,9 +570,12 @@ Two rules make the migration honest:
 - **Demote rather than fabricate.** A v1 attribute that cannot name its input fingerprint is not a
   measurement any more, whatever it claimed. It becomes `inferred`/`disputed`, and the report says
   how many were demoted.
-- **Report, do not guess.** The command prints `{recordings: n, assets: n, attributes: n,
-  demoted: n, orphaned_assets: n}`. Any row it cannot map goes to `migration-unmapped.csv` rather
-  than being silently coerced.
+- **Conserve or fail.** After copying, the migration compares every `legacy_*` row count against the
+  number of rows it wrote and raises `SchemaVersionMismatch` if any differ. A migration that silently
+  loses a row is worse than one that refuses to run.
+
+- **Report, do not guess.** The command prints the counts it moved, including `attributes_demoted`,
+  so the honesty is visible rather than buried in a log.
 
 `djset db migrate --check` exits 1 if the DB is already v2 (nothing to do) and 3 if the schema is
 neither v1 nor v2.

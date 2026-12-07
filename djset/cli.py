@@ -25,7 +25,7 @@ from djset.ingest.scan import scan as ingest_scan
 from djset.logging import configure as configure_logging
 from djset.store import db, queries
 
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = db.SCHEMA_VERSION
 
 
 class _NotImplementedCliError(DjsetError):
@@ -81,6 +81,16 @@ def _build_parser() -> _DjsetArgumentParser:
 
     db_info = db_sub.add_parser("info", parents=[common], help="Show database info")
     db_info.set_defaults(command_name="db info")
+
+    db_migrate = db_sub.add_parser(
+        "migrate", parents=[common], help="Migrate a v1 database to the v2 data model"
+    )
+    db_migrate.add_argument(
+        "--check",
+        action="store_true",
+        help="Report whether migration is needed and exit 1 if not",
+    )
+    db_migrate.set_defaults(command_name="db migrate")
 
     # scan ...
     scan_parser = root_sub.add_parser(
@@ -205,7 +215,7 @@ def _envelope(
     }
 
 
-def _open_existing_db(cfg: Config) -> tuple[sqlite3.Connection, int]:
+def _open_existing_db(cfg: Config, require_v2: bool = True) -> tuple[sqlite3.Connection, int]:
     if not cfg.db_path.is_file():
         raise DbNotFound(
             f"Database not found at {cfg.db_path}. Run `djset db init` first."
@@ -222,6 +232,14 @@ def _open_existing_db(cfg: Config) -> tuple[sqlite3.Connection, int]:
     except Exception:
         conn.close()
         raise
+    if require_v2 and schema_version == 1:
+        # Say what to do. A v1 database cannot serve commands built on the v2 model, and
+        # "no such table: recording" is not an answer a user can act on.
+        conn.close()
+        raise UsageError(
+            f"Database at {cfg.db_path} uses schema v1. Run `djset db migrate` to convert it "
+            f"(non-destructive: v1 tables are kept as legacy_*)."
+        )
     return conn, schema_version
 
 
@@ -272,13 +290,47 @@ def _format_track_human(
 
 def _cmd_db_init(cfg: Config) -> tuple[int, int, dict[str, Any], list[dict], list[dict], list[str]]:
     db.init_db(cfg.db_path)
-    data = {"path": str(cfg.db_path), "schema_version": _SCHEMA_VERSION}
+    data = {"path": str(cfg.db_path), "schema_version": db.SCHEMA_VERSION}
     human = [f"Initialized database at {cfg.db_path} (schema v{_SCHEMA_VERSION})"]
     return 0, _SCHEMA_VERSION, data, [], [], human
 
 
+def _cmd_db_migrate(
+    cfg: Config, args: argparse.Namespace
+) -> tuple[int, int, dict[str, Any], list[dict], list[dict], list[str]]:
+    """Migrate v1 -> v2. Reports what moved; refuses to pretend it did nothing."""
+    conn = db.connect(cfg.db_path)
+    try:
+        version = db.detect_version(conn)
+        if version is None:
+            raise DbCorrupt(f"No djset schema found at {cfg.db_path}")
+
+        if args.check:
+            needs = version == 1
+            data = {"path": str(cfg.db_path), "schema_version": version, "needs_migration": needs}
+            human = [
+                f"{cfg.db_path}: schema v{version} — "
+                + ("migration needed" if needs else "up to date")
+            ]
+            return (1 if needs else 0), version, data, [], [], human
+
+        result = db.migrate_v1_to_v2(conn)
+        data = {"path": str(cfg.db_path), **result}
+        counts = result.get("counts", {})
+        if result["migrated"]:
+            human = [
+                f"Migrated {cfg.db_path} to schema v{db.SCHEMA_VERSION}",
+                *(f"  {name}: {value}" for name, value in counts.items()),
+            ]
+        else:
+            human = [f"{cfg.db_path} is already at schema v{db.SCHEMA_VERSION}"]
+        return 0, db.check_schema(conn), data, [], [], human
+    finally:
+        conn.close()
+
+
 def _cmd_db_info(cfg: Config) -> tuple[int, int, dict[str, Any], list[dict], list[dict], list[str]]:
-    conn, schema_version = _open_existing_db(cfg)
+    conn, schema_version = _open_existing_db(cfg, require_v2=False)
     try:
         info = queries.db_info(conn)
         accepted_ids = {m["model_id"] for m in info["models"] if m.get("accepted")}
@@ -289,14 +341,20 @@ def _cmd_db_info(cfg: Config) -> tuple[int, int, dict[str, Any], list[dict], lis
         data = {
             "schema_version": info["schema_version"],
             "path": str(cfg.db_path),
-            "tracks": info["tracks"],
+            "tracks": info["tracks"],          # recordings; `tracks` kept for CLI stability
+            "recordings": info.get("recordings", info["tracks"]),
+            "assets": info.get("assets", 0),
             "runs": info["runs"],
             "attrs": info["attrs"],
             "models": models_list,
         }
+        if info.get("migration_required"):
+            data["migration_required"] = True
         human = [
             f"db={cfg.db_path} schema=v{info['schema_version']} "
-            f"tracks={info['tracks']} runs={info['runs']} attrs={info['attrs']}"
+            f"recordings={data['recordings']} assets={data['assets']} "
+            f"runs={info['runs']} attrs={info['attrs']}"
+            + ("  MIGRATION REQUIRED: djset db migrate" if info.get("migration_required") else "")
         ]
         return 0, schema_version, data, [], [], human
     finally:
@@ -349,7 +407,7 @@ def _collect_analyze_errors(
                 """
                 SELECT error_code, error_message
                 FROM analysis_run
-                WHERE track_id = ? AND analyzer = ? AND status = 'error'
+                WHERE recording_id = ? AND analyzer = ? AND status = 'error'
                 ORDER BY rowid DESC
                 LIMIT 1
                 """,
@@ -454,8 +512,12 @@ def _cmd_show(
             for name, attr in sorted(attrs_map.items())
         }
         data = {
-            "track_id": track.track_id,
-            "path": str(track.path),
+            # `track_id` is the recording id: the durable identity, not the file.
+            "recording_id": track.recording_id,
+            "track_id": track.recording_id,
+            "asset_id": track.asset_id,
+            "title": Path(track.path).stem if track.path else None,
+            "assets": queries.list_assets(conn, track.recording_id),
             "attrs": formatted_attrs,
             "cues": cues_list,
         }
@@ -544,6 +606,8 @@ def _dispatch(
         return _cmd_db_init(cfg)
     if cmd == "db info":
         return _cmd_db_info(cfg)
+    if cmd == "db migrate":
+        return _cmd_db_migrate(cfg, args)
     if cmd == "scan":
         return _cmd_scan(args, cfg)
     if cmd == "analyze":

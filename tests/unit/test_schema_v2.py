@@ -1,6 +1,6 @@
 """Schema v2 invariants — the structural guarantees, proven by execution.
 
-These do not touch db.py or queries.py; they load schema_v2.sql into a throwaway
+These do not touch db.py or queries.py; they load schema.sql into a throwaway
 in-memory database and assert the properties the data-model revision exists to provide.
 If any of these fail, the revision is cosmetic and the schema is wrong.
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-SCHEMA = Path(__file__).resolve().parents[2] / "djset" / "store" / "schema_v2.sql"
+SCHEMA = Path(__file__).resolve().parents[2] / "djset" / "store" / "schema.sql"
 NOW = "2026-12-07T00:00:00Z"
 
 

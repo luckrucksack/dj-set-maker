@@ -33,9 +33,11 @@ def test_provenance_rejects_unknown(db_conn: sqlite3.Connection) -> None:
     with pytest.raises(sqlite3.IntegrityError):
         db_conn.execute(
             """
-            INSERT INTO track_attribute
-                (track_id, name, value_json, provenance, source, confidence, run_id, created_at)
-            VALUES (?, 'bpm', '{"value":120.0}', 'estimated', 'tempo:1.0.0', NULL, NULL, '2026-01-01T00:00:00Z')
+            INSERT INTO attribute
+                (attr_id, recording_id, name, value_json, provenance, source_immediate,
+                 confidence, measured_at)
+            VALUES ('raw', ?, 'bpm', '{"value":120.0}', 'estimated', 'tempo:1.0.0',
+                    NULL, '2026-01-01T00:00:00Z')
             """,
             (tid,),
         )
