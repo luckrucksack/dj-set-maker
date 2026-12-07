@@ -60,7 +60,13 @@ class TestNaming:
 
 
 class TestSlotGuard:
-    def test_an_empty_directory_has_no_prior(self, tmp_path):
+    @pytest.fixture(autouse=True)
+    def _index(self, tmp_path, monkeypatch):
+        # One registry for every render directory, so a test must isolate it explicitly.
+        monkeypatch.setenv("DJSET_RENDERS_INDEX", str(tmp_path / "registry" / RENDERS_INDEX))
+        return tmp_path
+
+    def test_an_empty_registry_has_no_prior(self, tmp_path):
         assert guard_slot(tmp_path / "01-x.wav", "a", "b") is None
 
     def test_the_same_pairing_may_be_rewritten(self, tmp_path):
@@ -72,7 +78,7 @@ class TestSlotGuard:
     def test_a_different_pairing_in_an_occupied_slot_is_refused(self, tmp_path):
         out = tmp_path / "02-x.wav"
         record_slot(out, "barracuda", "floyd-days", "aa")
-        with pytest.raises(ValueError, match="slot 02-x.wav is already barracuda vs. floyd-days"):
+        with pytest.raises(ValueError, match="slot 02 is already barracuda vs. floyd-days"):
             guard_slot(out, "bohemian", "alone-now")
 
     def test_the_refusal_names_the_remedy(self, tmp_path):
@@ -81,14 +87,31 @@ class TestSlotGuard:
         with pytest.raises(ValueError, match="give the new pairing a new number"):
             guard_slot(out, "bohemian", "alone-now")
 
-    def test_the_index_is_a_file_beside_the_renders(self, tmp_path):
-        out = tmp_path / "01-x.wav"
-        record_slot(out, "a", "b", "aa")
-        index = json.loads((tmp_path / RENDERS_INDEX).read_text())
-        assert index["01-x.wav"]["lead"] == "a"
+    def test_the_refusal_names_where_the_existing_slot_lives(self, tmp_path):
+        first = tmp_path / "out" / "batch2"
+        first.mkdir(parents=True)
+        record_slot(first / "05-muchacha-vs-angel.wav", "esquivel-mucha", "massiveattack-angel", "aa")
+        with pytest.raises(ValueError, match="batch2"):
+            guard_slot(tmp_path / "05-barracuda-vs-one-of-these-days.wav", "barracuda", "floyd-days")
+
+    def test_one_registry_covers_several_render_directories(self, tmp_path):
+        a, b = tmp_path / "batch2", tmp_path / "batch3"
+        a.mkdir(); b.mkdir()
+        record_slot(a / "06-cities-vs-hell.wav", "siouxsie", "tricky", "11")
+        record_slot(b / "08-goodbye-vs-hell.wav", "goodbye", "tricky", "22")
+        index = json.loads((tmp_path / "registry" / RENDERS_INDEX).read_text())
+        assert set(index) == {"06", "08"}
+        assert index["06"]["dir"] == str(a)
+
+    def test_a_slot_number_is_the_key_not_the_filename(self, tmp_path):
+        out = tmp_path / "07-heart-of-glass-vs-yekermo.wav"
+        record_slot(out, "blondie", "mulatu", "aa")
+        # Same number, different title: still slot 07, still refused.
+        with pytest.raises(ValueError, match="slot 07"):
+            guard_slot(tmp_path / "07-something-else.wav", "blondie", "tricky")
 
     def test_recording_two_slots_keeps_both(self, tmp_path):
         record_slot(tmp_path / "01-a.wav", "a", "b", "11")
         record_slot(tmp_path / "02-c.wav", "c", "d", "22")
-        index = json.loads((tmp_path / RENDERS_INDEX).read_text())
-        assert set(index) == {"01-a.wav", "02-c.wav"}
+        index = json.loads((tmp_path / "registry" / RENDERS_INDEX).read_text())
+        assert set(index) == {"01", "02"}

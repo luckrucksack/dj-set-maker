@@ -34,6 +34,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from datetime import datetime
 from dataclasses import dataclass, field
 from typing import Any
@@ -550,10 +551,27 @@ def measure(audio: np.ndarray, sr: int, ceiling_db: float = -1.0) -> dict:
 
 
 RENDERS_INDEX = "renders.json"
+DEFAULT_RENDERS_ROOT = Path.home() / "Music" / "djset-mashups"
 
 
-def _index_path(out_path: Path) -> Path:
-    return out_path.parent / RENDERS_INDEX
+def _index_path() -> Path:
+    """One registry for every render directory, not one per directory.
+
+    A per-directory index cannot enforce the rule. Batch renders go to
+    ``out/batch2/``, ``out/batch3/`` while the published set lives at the root, so
+    ``05-muchacha-vs-angel.wav`` and ``05-barracuda-vs-one-of-these-days.wav`` were both
+    "slot 05" and neither index could see the other. The number is the name Chris uses, so it has
+    to be unique across everything he might listen to.
+    """
+    override = os.environ.get("DJSET_RENDERS_INDEX")
+    return Path(override).expanduser() if override else DEFAULT_RENDERS_ROOT / RENDERS_INDEX
+
+
+def slot_of(name: str) -> str:
+    """The slot number a render filename claims: the leading digits, or the whole stem."""
+    stem = Path(name).stem
+    head = stem.split("-", 1)[0]
+    return head if head.isdigit() else stem
 
 
 def guard_slot(out_path: Path, lead: str, bed: str) -> dict | None:
@@ -568,16 +586,15 @@ def guard_slot(out_path: Path, lead: str, bed: str) -> dict | None:
     So the index is the authority on what a slot means, and writing a different pairing into an
     occupied slot is an error rather than a convenience.
     """
-    idx_path = _index_path(out_path)
-    index = {}
-    if idx_path.exists():
-        index = json.loads(idx_path.read_text())
-    prior = index.get(out_path.name)
+    idx_path = _index_path()
+    index = json.loads(idx_path.read_text()) if idx_path.exists() else {}
+    prior = index.get(slot_of(out_path.name))
     if prior and (prior.get("lead"), prior.get("bed")) != (lead, bed):
+        where = Path(prior.get("dir", "")) / prior.get("file", "?")
         raise ValueError(
-            f"slot {out_path.name} is already {prior.get('lead')} vs. {prior.get('bed')}; "
-            f"refusing to reuse it for {lead} vs. {bed}. A slot number is a name — give the new "
-            f"pairing a new number."
+            f"slot {slot_of(out_path.name)} is already {prior.get('lead')} vs. {prior.get('bed')} "
+            f"({where}); refusing to reuse it for {lead} vs. {bed}. A slot number is a name — "
+            f"give the new pairing a new number."
         )
     return prior
 
@@ -586,11 +603,14 @@ def record_slot(out_path: Path, lead: str, bed: str, sha256: str) -> None:
     # A dot-prefixed file is a scratch render (the determinism repeat), not a published slot.
     if out_path.name.startswith("."):
         return
-    idx_path = _index_path(out_path)
+    idx_path = _index_path()
+    idx_path.parent.mkdir(parents=True, exist_ok=True)
     index = json.loads(idx_path.read_text()) if idx_path.exists() else {}
-    index[out_path.name] = {
+    index[slot_of(out_path.name)] = {
         "lead": lead,
         "bed": bed,
+        "file": out_path.name,
+        "dir": str(out_path.parent),
         "sha256": sha256,
         "written_at": datetime.now().astimezone().isoformat(timespec="seconds"),
     }
