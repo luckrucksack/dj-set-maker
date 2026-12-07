@@ -1,0 +1,215 @@
+"""Reference-free bleed measurement — the real-track number.
+
+The bench has ground truth and can use :func:`djset.surgery.measure.bleed_db`. A real track
+does not: nobody kept the instrumental "as it would have been". W8 solved this
+(``docs/separation-refinement.md`` §2) and the method is worth restating because it is the
+one that survives every null test I could throw at it:
+
+    Band-limit both stems to 300–5000 Hz. Fit the bed as a Wiener-filtered copy of the
+    vocal stem. Whatever the filter explains *is* the bleed.
+
+Why the band limit is not a convenience
+---------------------------------------
+Fit the full band and the number is meaningless, in a way that nearly fooled W8 and did
+fool my own first three estimators. Measured on ``rap-shook``, 87 % of the fitted energy
+came out below 150 Hz — bass and kick present in *both* stems, which is a different
+artefact with a different fix. Band-limiting to the vocal range is what makes the number
+mean "the voice is still there". :func:`bass_contamination` keeps that separate reading
+alive rather than discarding it.
+
+Why it needs a chance floor
+---------------------------
+Any two music signals can be fitted to each other to some degree. The number only means
+something against a null, so :func:`chance_floor` fits the same bed against a *different*
+track's vocal stem and reports what the estimator returns when there is nothing to find.
+Measured across 40 tracks: real bleed median −16.9 dB, chance −29.5 dB, margin 12.2 dB.
+A bed scoring inside the chance floor is effectively clean and no suppressor can improve
+it.
+
+What this cannot measure
+------------------------
+There is no reference for the instrumental as it would have been, so this cannot say how
+much legitimate content went with the bleed. The envelope gate bounds the damage in time,
+not in spectrum. The honest check remains Chris's ears on an A/B render.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from .spectral import StftConfig, band_matrix, erb_bands, stft
+
+__all__ = [
+    "BleedReport",
+    "bass_contamination",
+    "bleed_margin",
+    "chance_floor",
+    "vocal_band",
+]
+
+_EPS = 1e-20
+VOCAL_BAND_HZ = (300.0, 5000.0)
+BASS_BAND_HZ = (40.0, 150.0)
+
+MIN_REFERENCE_DB = -40.0
+"""How quiet the reference may be before the measurement is meaningless.
+
+Measured need, not caution: ``rap-shook/vocals.wav`` in the corpus is −77.8 dBFS — the
+separator returned near-silence for that excerpt. Against it the Wiener fit happily
+"explained" the bed and reported −8.3 dB of bleed with a 20 dB margin over chance, and the
+suppressor then subtracted noise from a clean bed. Every number in that run was fiction.
+A reference 40 dB under the stem it is being fitted into carries no content to find, and
+the honest answer is "not measurable", not a number.
+"""
+
+
+def reference_level_db(
+    bed: np.ndarray, reference: np.ndarray, *, cfg: StftConfig | None = None
+) -> float:
+    """Reference energy relative to the bed's, dB. Below :data:`MIN_REFERENCE_DB`, stop."""
+    cfg = cfg or StftConfig()
+    sel = vocal_band(cfg)
+    b, r = _as2d(bed), _as2d(reference)
+    n = min(b.shape[0], r.shape[0])
+    B = stft(b[:n], cfg)[sel]
+    R = stft(r[:n], cfg)[sel]
+    m = min(B.shape[1], R.shape[1])
+    return _db(float((np.abs(R[:, :m]) ** 2).sum()), float((np.abs(B[:, :m]) ** 2).sum()))
+
+
+def is_measurable(
+    bed: np.ndarray, reference: np.ndarray, *, cfg: StftConfig | None = None
+) -> bool:
+    return reference_level_db(bed, reference, cfg=cfg) >= MIN_REFERENCE_DB
+
+
+def _as2d(x: np.ndarray) -> np.ndarray:
+    x = np.asarray(x, dtype=np.float32)
+    return x[:, None] if x.ndim == 1 else x
+
+
+def _band_mask(cfg: StftConfig, lo: float, hi: float) -> np.ndarray:
+    freqs = np.arange(cfg.n_bins) * cfg.bin_hz
+    return (freqs >= lo) & (freqs <= hi)
+
+
+def vocal_band(cfg: StftConfig | None = None) -> np.ndarray:
+    cfg = cfg or StftConfig()
+    return _band_mask(cfg, *VOCAL_BAND_HZ)
+
+
+def _fit(
+    bed: np.ndarray, reference: np.ndarray, cfg: StftConfig, sel: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Per-bin Wiener transfer from ``reference`` into ``bed`` over the selected bins."""
+    b = _as2d(bed)
+    r = _as2d(reference)
+    n = min(b.shape[0], r.shape[0])
+    B = stft(b[:n], cfg)[sel]
+    R = stft(r[:n], cfg)[sel]
+    srr = (np.abs(R) ** 2).mean(axis=1)
+    sbr = (B * np.conj(R)).mean(axis=1)
+    lam = 1e-3 * (srr.mean(axis=0, keepdims=True) + _EPS)
+    H = sbr / (srr + lam)
+    H = np.where(np.isfinite(H), H, 0.0).astype(np.complex64)
+    explained = np.abs(H[:, None, :] * R) ** 2
+    return explained, np.abs(B) ** 2, H
+
+
+def _db(num: float, den: float) -> float:
+    return 10.0 * np.log10(max(float(num), _EPS) / max(float(den), _EPS))
+
+
+def bleed_margin(
+    bed: np.ndarray, vocals: np.ndarray, *, cfg: StftConfig | None = None
+) -> float:
+    """Bleed in ``bed``, dB relative to its own vocal-band energy. More negative = cleaner."""
+    cfg = cfg or StftConfig()
+    explained, total, _ = _fit(bed, vocals, cfg, vocal_band(cfg))
+    return _db(explained.sum(), total.sum())
+
+
+def chance_floor(
+    bed: np.ndarray, other_vocals: np.ndarray, *, cfg: StftConfig | None = None
+) -> float:
+    """What :func:`bleed_margin` reads when the pairing is wrong — the null."""
+    return bleed_margin(bed, other_vocals, cfg=cfg)
+
+
+def bass_contamination(
+    bed: np.ndarray, vocals: np.ndarray, *, cfg: StftConfig | None = None
+) -> tuple[float, float]:
+    """``(share of fitted energy below 150 Hz, that share's level)``.
+
+    The other artefact, kept separate on purpose: rhythm-section content appearing in both
+    stems. It is not bleed of the voice and a suppressor aimed at it would be cutting the
+    bed's own bass.
+    """
+    cfg = cfg or StftConfig()
+    full = np.ones(cfg.n_bins, dtype=bool)
+    explained, total, _ = _fit(bed, vocals, cfg, full)
+    bass = _band_mask(cfg, *BASS_BAND_HZ)
+    share = float(explained[bass].sum() / (explained.sum() + _EPS))
+    return share, _db(explained[bass].sum(), total[bass].sum())
+
+
+@dataclass(frozen=True)
+class BleedReport:
+    """Bleed, its null, and the artefact that is not bleed."""
+
+    bleed_db: float
+    chance_db: float | None
+    margin_db: float | None
+    """Bleed over chance. At or below 0 means nothing to find."""
+    bass_share: float
+    bass_db: float
+    reference_db: float = 0.0
+    """Reference level relative to the stem, dB. Very low means nothing to measure."""
+    measurable: bool = True
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "bleed_db": round(self.bleed_db, 2),
+            "chance_db": round(self.chance_db, 2) if self.chance_db is not None else None,
+            "margin_db": round(self.margin_db, 2) if self.margin_db is not None else None,
+            "bass_share": round(self.bass_share, 3),
+            "bass_db": round(self.bass_db, 2),
+            "reference_db": round(self.reference_db, 2),
+            "measurable": self.measurable,
+        }
+
+    def summary(self) -> str:
+        if not self.measurable:
+            return (
+                f"not measurable: reference is {self.reference_db:.1f} dB under the stem "
+                f"(floor {MIN_REFERENCE_DB:.0f} dB)"
+            )
+        margin = f", {self.margin_db:+.1f} dB over chance" if self.margin_db is not None else ""
+        return f"bleed {self.bleed_db:+.1f} dB{margin}, bass share {100 * self.bass_share:.0f}%"
+
+
+def analyse(
+    bed: np.ndarray,
+    vocals: np.ndarray,
+    *,
+    other_vocals: np.ndarray | None = None,
+    cfg: StftConfig | None = None,
+) -> BleedReport:
+    """Everything the reference-free detector can say about one stem pair."""
+    cfg = cfg or StftConfig()
+    ref_db = reference_level_db(bed, vocals, cfg=cfg)
+    measurable = ref_db >= MIN_REFERENCE_DB
+    bleed = bleed_margin(bed, vocals, cfg=cfg)
+    chance = chance_floor(bed, other_vocals, cfg=cfg) if other_vocals is not None else None
+    share, bass_db = bass_contamination(bed, vocals, cfg=cfg)
+    return BleedReport(
+        bleed_db=bleed,
+        chance_db=chance,
+        margin_db=(chance - bleed) if chance is not None else None,
+        bass_share=share,
+        bass_db=bass_db,
+        reference_db=ref_db,
+        measurable=measurable,
+    )
