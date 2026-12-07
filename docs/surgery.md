@@ -390,6 +390,34 @@ Scope, because this is a number that could be over-read: it rules out gutting a
 artifact-free *inside* an unwanted-dominant band — a mask can hit a band that was 96 % vocal
 and still leave musical noise behind. Only the ear settles that (§6 item 1).
 
+### Does the cut leak into the vocal's silences?
+
+The artefact that would actually be audible is not "a band went down" but "the bed ducks under
+the rapper's pauses". That is measurable with the split the de-box already uses —
+`djset.mashup.debox._active_frames`, per-sample, −40 dB relative to the vocal's peak — reused
+rather than reimplemented, because a second split would drift from the one §7's A/B table was
+measured with. Level change on vocal-ACTIVE samples vs vocal-SILENT samples, both against the
+source:
+
+| stem | active share | Δ active | Δ silent |
+|---|---|---|---|
+| `scala-creep` | 74.0 % | −0.86 | −0.02 |
+| `cheese-everlong` | 44.6 % | −1.33 | −0.01 |
+| `paragons-tide` | 89.5 % | −0.80 | −0.22 |
+| `rap-rappers-delight` | 87.9 % | −0.95 | −0.47 |
+| `tricky-hell` | 90.6 % | −0.57 | −0.41 |
+| `rap-gthang` | 82.8 % | −0.40 | −0.19 |
+
+Every stem moves more on active samples than on silent ones, which is the shape you want: the
+cut lands where the vocal was. Worst silent-frame movement across the six is **0.47 dB**
+(`rap-rappers-delight`), and four of six are ≤ 0.22 dB.
+
+The honest limit of this table is its sample. Four of the six stems are 83–91 % vocal-active, so
+"silent" is a small slice of the material and the measurement is weaker exactly where it would
+be most useful. `cheese-everlong` (44.6 % active) and `scala-creep` (74.0 %) carry most of the
+weight here, and both are the cleanest readings in the table. A stem with long instrumental
+passages would test this harder than anything in the cache does.
+
 The refusal set is exactly the four from the floor analysis — `rap-shook`, `floyd-days`,
 `mulatu-yekermo`, `neworder-blue-monday` — so the guard's boundary is stable as the corpus
 grows rather than tuned to the sample that set it.
@@ -501,7 +529,11 @@ W4's `spectral_delta_db` fix re-measured through.
    is a measurement of *bleed*, not of whether the bed still sounds like the record. The
    reference-free margin cannot tell whether legitimate bed content left with the bleed; only
    the envelope gate bounds that, and only in time. This is now the top open item, because
-   everything else has a number.
+   everything else has a number. Two measurements have narrowed what the ear is being asked to
+   judge: dominance says the deep cuts landed in bands that were 95–99 % vocal, and the
+   active/silent split says they landed in *time* where the vocal was, moving the bed ≤ 0.47 dB
+   in the silences. What is left for the ear is musical noise *inside* a correctly-targeted
+   cut — which no statistic in this module can hear.
 2. **One case still costs 2.70 dB** (`voc←barracuda`, +9.3 dB for it). Inside the cap and a
    defensible trade, but a vocal stem 2.7 dB quieter is not nothing, and the ladder chose it
    because every gentler path scored lower. Worth a listening check specifically.
@@ -519,9 +551,10 @@ W4's `spectral_delta_db` fix re-measured through.
    37 measured stems, **24 were unwanted-dominant** (0.955 … 0.999). Those bands were the
    cleaning target, not the record. The claim "no band worse than −3 dB" is retired and
    replaced by the claim that matters and is now measured: no band that was mostly *bed* was
-   cut hard. W4's split is still worth running — it would catch artefacts *inside* an
-   unwanted-dominant band, which dominance cannot see — but it is no longer the only thing
-   standing between this claim and an assertion.
+   cut hard. And the second half of the question is now measured too: reusing W4's own
+   `_active_frames` split, the cut moves the bed far more on vocal-active samples (−0.40 to
+   −1.33 dB) than on vocal-silent ones (worst 0.47 dB, four of six ≤ 0.22). The bands were
+   right and the moments were right; what remains is what the residue sounds like.
 5. **Wired into `build.py` by W4** (`de6336c`), not by this workstream, and §7 records W4's A/B
    verdict on where the ladder pays: the `wiener` rung alone for a bed, the full ladder when
    the wanted stem is silence. That scoping came from measuring this module, not from
