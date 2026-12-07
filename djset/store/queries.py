@@ -422,20 +422,26 @@ def upsert_attribute(conn: sqlite3.Connection, track_id: str, attr: Attribute) -
             ),
         )
         # Only now can the older rows point at the new one: superseded_by is a FK to a row
-        # that has to exist first. Same source, same version, still live -> this replaces it.
-        if attr.provenance is Provenance.MEASURED and analyzer_version is not None:
+        # that has to exist first.
+        #
+        # Scope of the supersede is the *analyzer*, not the exact source string. One analyzer
+        # can reach its answer by more than one route (the key analyzer runs a chord-profile
+        # tier and a chroma tier), and when a re-run takes a different route the old row must
+        # not stay live: the ranking is by confidence, so a stale chroma answer at 0.5 beat a
+        # fresh chord answer at 0.45 and the library kept serving the wrong key. Cross-analyzer
+        # disagreement is still kept — that is the whole point of the evidence model.
+        if analyzer is not None:
             conn.execute(
                 """UPDATE attribute SET superseded_by = ?
                     WHERE recording_id = ? AND name = ? AND scope = ?
-                      AND source_immediate = ? AND analyzer_version = ?
+                      AND analyzer = ?
                       AND superseded_by IS NULL AND attr_id <> ?""",
                 (
                     attr_id,
                     track_id,
                     attr.name,
                     attr.scope,
-                    attr.source,
-                    analyzer_version,
+                    analyzer,
                     attr_id,
                 ),
             )

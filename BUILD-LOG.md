@@ -114,3 +114,21 @@ What was measured, not asserted:
   by tests that read the written files back. TPDF dither at 16-bit only, seeded from the project
   id so the same project exports byte-identically; FLAC at 24-bit round-trips bit-exact against the
   master.
+
+## Real-audio defects (post-fixture)
+
+The fixtures were all WAV, all beat-matched and all shorter than one beat grid's tail, so
+they passed while the product failed on real files. Two Apple previews — Blue Oyster Cult
+"Black Blade" (81 BPM) and Dandy Warhols "Bohemian Like You" (130 BPM) — surfaced six:
+
+| # | Defect | Fix | Proof |
+|---|--------|-----|-------|
+| 1 | renderer could not open `.m4a` (libsndfile only) | one decoder, `djset/decode.py`, used by ingest, analysis and render | `.m4a` decodes to `(1323000, 2)` |
+| 2 | beat_this/lv_chordia take a path; on m4a they threw and the key fell back to a different tier: **B major** vs the correct **B minor** | `readable_path()` re-encodes for path-taking models; a model that cannot read the input now raises instead of substituting | m4a and wav both resolve to `10A B minor` |
+| 3 | `SequenceError` was a bare `ValueError` and escaped as a traceback | `SequenceError(DjsetError, ValueError)`, exit 1, clean envelope | `djset sequence` → `{"ok": false, "code": "sequence"}`, exit 1 |
+| 4 | no way to express a tempo change: 81→130 BPM meant refusing or +823 cents | pairs past the sync limit become a **cut** — no overlap, no ramp, nothing repitched; `--allow-tempo-jump` | transitions `kind="cut"`, `tempo_ratio=1.0`, tempo map steps |
+| 5 | `--keylock stretch` left 360 ms of silence at the tail | the beat grid ran 405 ms past the audio; placements now truncate to the file | 59.324 s and 0 silent frames in both modes, was 59.960 s with 0.360 s dead |
+| 6 | a re-run's answer never retired an older tier's: confidence 0.5 (stale chroma) beat 0.45 (fresh chord) | supersede is scoped to the analyzer, not the exact source string | library resolves to `10A B minor` after `analyze --force` |
+
+Measured on the real pair: repitch and stretch renders are the same length (59.324 s),
+0 silent 10 ms frames, peak 0.8913 in both. 189 tests, 1 skipped.

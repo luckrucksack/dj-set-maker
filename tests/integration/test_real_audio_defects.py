@@ -148,6 +148,39 @@ def test_the_placement_never_asks_for_audio_past_the_end_of_the_file() -> None:
     assert p.grid.time_at_beat(p.n_beats) <= 29.975 + 1e-6
 
 
+# 6 --------------------------------------------------------------------------------
+def test_a_rerun_supersedes_its_own_older_answer_even_from_a_weaker_tier(tmp_path) -> None:
+    """The key analyzer's chroma tier (0.5) outranked its chord tier (0.45) forever.
+
+    Ranking is by confidence, so a stale answer from one route beat a fresh answer from
+    another and the library kept serving B major after the fix produced B minor.
+    """
+    from djset.store import db
+    from djset.store.queries import get_attributes, upsert_attribute
+    from djset.types import Attribute, Provenance
+
+    db.init_db(tmp_path / "l.db")
+    conn = db.connect(tmp_path / "l.db")
+    rec = "rec-supersede"
+    conn.execute(
+        "INSERT INTO recording(recording_id, title, created_at, updated_at) VALUES (?,?,?,?)",
+        (rec, "t", "2026-01-01T00:00:00Z", "2026-01-01T00:00:00Z"),
+    )
+    conn.commit()
+
+    upsert_attribute(conn, rec, Attribute(
+        name="key", value="B major", provenance=Provenance.INFERRED,
+        source="key:1.0.0:chroma_profile", confidence=0.5, analyzer="key",
+    ))
+    upsert_attribute(conn, rec, Attribute(
+        name="key", value="B minor", provenance=Provenance.INFERRED,
+        source="key:1.0.0:chord_profile", confidence=0.45, analyzer="key",
+    ))
+
+    resolved = get_attributes(conn, rec)["key"]
+    assert resolved.value == "B minor", "the newer answer must win, even at lower confidence"
+
+
 def test_stretch_and_repitch_render_the_same_length_with_no_dead_tail(tmp_path, fixtures_dir) -> None:
     conn, cands = seed_library(tmp_path, fixtures_dir, ["prog_am_120.wav", "prog_fsm_124.wav"])
     result = sequence(cands, mode="mood")
