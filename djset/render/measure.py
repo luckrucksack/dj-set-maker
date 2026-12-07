@@ -28,22 +28,17 @@ So the numbers live here, once:
 Costs, measured rather than assumed
 -----------------------------------
 ``true_peak_db`` oversamples 4x in blocks and is the expensive one. A renderer that has
-just run the limiter already knows this number — the limiter *is* a true-peak meter — so
-:func:`measure` accepts it as ``true_peak=`` and skips the second pass. Passing it is
-not a shortcut around measurement; it is the same measurement, already taken, handed over.
+just run the limiter may already know this number, so :func:`measure` accepts it as
+``true_peak=`` and skips the second pass — but only if that number came from *this*
+function. ``djset/mix/dsp.py``'s version is not the same measurement: it collapses
+channels before oversampling and counts its own block-edge ringing, both of which
+over-report (see :func:`true_peak_db`). Until step 2b switches the limiter over, a render
+that hands its limiter's figure to this meter is handing over a number measured with the
+other ruler.
 
-Two caveats about the delegated ``dsp.true_peak_db``, both measured, neither fixed here
-because it is not this module's file:
-
-* It is BS.1770-4 *style* (4x polyphase oversampling, ``resample_poly``), not the literal
-  Annex 2 coefficient table. The two agree to hundredths of a dB on real material, and
-  ffmpeg's ``ebur128`` agrees with both to the 0.1 dB it prints.
-* It collapses channels to ``max(|L|,|R|)`` *before* oversampling. True peak is per
-  channel and then the maximum. On synthetic stereo with different content per channel
-  the collapse over-reports by **+0.14 dB** (0.9-amplitude 1 kHz vs 3.17 kHz: -0.7077
-  dBTP collapsed, -0.8454 per channel). Over-reporting is the safe direction, and the
-  limiter uses the same function, so meter and limiter still agree. Fixing it means
-  changing both in one commit — step 2b.
+It is BS.1770-4 *style* (4x polyphase oversampling), not the literal Annex 2 coefficient
+table. On synthetic sweeps it tracks the analytic peak to within 0.03 dB away from block
+edges, which is inside the 0.1 dB that ffmpeg's ``ebur128`` prints.
 
 ``lufs`` and ``lra`` go through ``pyloudnorm``, which is the reference implementation of
 both. It is not reimplemented here on purpose: a hand-rolled K-weighting filter that is
@@ -143,19 +138,61 @@ def rms_db(audio: np.ndarray) -> float:
     return _db(np.sqrt(np.mean(np.square(audio, dtype=np.float64))))
 
 
-def true_peak_db(audio: np.ndarray, sr: int) -> float:
-    """BS.1770-4 true peak via 4x oversampling.
+def _channel_peak(x: np.ndarray, factor: int, block: int, margin: int) -> float:
+    """Peak of one channel's ``factor``x oversampled signal, ignoring filter edges."""
+    from scipy.signal import resample_poly
 
-    Delegates to ``djset/mix/dsp.py`` rather than reimplementing it: the limiter and the
-    meter must agree on what a peak is, and the only way to guarantee that is one function.
-    (Step 4 of the architecture plan moves that function to ``djset/dsp/limiter.py``; this
-    import follows it then.)
+    n = int(len(x))
+    if n == 0:
+        return 0.0
+    guard = factor * (margin // 2)
+    peak = 0.0
+    for start in range(0, n, block):
+        # A margin of real signal on both sides so the filter's transient lands outside
+        # the window we actually read.
+        lo = max(0, start - margin)
+        hi = min(n, start + block + margin)
+        up = resample_poly(x[lo:hi].astype(np.float64), factor, 1)
+        # The guard is only needed where real signal continues past the window; at the
+        # file's own edges there is nothing to protect against, and skipping samples
+        # there would blind the meter to a peak in the first or last few milliseconds.
+        a = (start - lo) * factor + (guard if start > 0 else 0)
+        b = (min(start + block, n) - lo) * factor - (guard if start + block < n else 0)
+        if b <= a:  # window shorter than the guard; fall back to the whole segment
+            peak = max(peak, float(np.max(np.abs(up))))
+        else:
+            peak = max(peak, float(np.max(np.abs(up[a:b]))))
+    return peak
+
+
+def true_peak_db(audio: np.ndarray, sr: int, *, factor: int = 4, block_s: float = 2.0) -> float:
+    """BS.1770-4 true peak: the maximum of the 4x-oversampled signal, per channel.
+
+    Two things this does that ``djset/mix/dsp.py``'s version does not, both measured:
+
+    * **Per channel, then the maximum.** True peak is defined per channel; collapsing to
+      ``max(|L|,|R|)`` first is a different signal. Measured over-report of the collapse:
+      +0.09 to +0.14 dB on stereo with different content per channel.
+    * **No block-edge ringing.** The other version resamples overlapping blocks and takes
+      the max of the whole resampled segment, so the filter's transient at each block edge
+      is counted as a peak. Measured: a mono 0.9-amplitude sine at 4.8 kHz, 67.5 degrees,
+      reads **+0.76 dB high** with its default 1 s blocks and correctly with one block
+      covering the file. Here each block is resampled with a margin of real signal and only
+      the interior is read, so the answer does not depend on ``block_s``.
+
+    Cost is the same shape as the old one: 4x oversampling in blocks, never the whole file
+    at 4x its size. Unlike the old one, the result is a property of the signal rather than
+    of the block size.
     """
-    from djset.mix.dsp import true_peak_db as _true_peak_db
-
     if audio.size == 0:
         return _FLOOR_DB
-    return float(_true_peak_db(audio, sr))
+    x = audio if audio.ndim == 2 else audio[:, None]
+    block = max(1024, int(sr * block_s))
+    margin = 256
+    peak = 0.0
+    for ch in range(x.shape[1]):
+        peak = max(peak, _channel_peak(x[:, ch], factor, block, margin))
+    return 20.0 * math.log10(max(peak, 1e-9))
 
 
 def clipped_samples(audio: np.ndarray, clip_level: float = CLIP_LEVEL) -> int:

@@ -71,6 +71,72 @@ def test_rms_of_a_sine_matches_the_analytic_value() -> None:
     )
 
 
+def whole_file_true_peak(x: np.ndarray, factor: int = 4) -> float:
+    """Independent oracle: one resample per channel over the entire signal, no blocking."""
+    from scipy.signal import resample_poly
+
+    x = x if x.ndim == 2 else x[:, None]
+    peak = max(
+        float(np.max(np.abs(resample_poly(x[:, c].astype(np.float64), factor, 1))))
+        for c in range(x.shape[1])
+    )
+    return 20 * math.log10(max(peak, 1e-9))
+
+
+def faded_sine(sec: float, freq: float, phase_deg: float, amp: float = 0.9, sr: int = 48000) -> np.ndarray:
+    """A sine that is smooth at both ends, so the analytic peak is exactly ``amp``."""
+    n = int(sec * sr)
+    t = np.arange(n) / sr
+    fade = int(0.005 * sr)
+    w = np.ones(n)
+    w[:fade] = np.hanning(2 * fade)[:fade]
+    w[-fade:] = np.hanning(2 * fade)[fade:]
+    return (amp * np.sin(2 * np.pi * freq * t + np.deg2rad(phase_deg)) * w).astype(np.float32)
+
+
+@pytest.mark.parametrize(
+    "signal",
+    [
+        faded_sine(2.0, 4800.0, 67.5),
+        np.stack([faded_sine(2.0, 1000.0, 0.0), faded_sine(2.0, 3170.0, 0.0)], axis=1),
+        (np.random.default_rng(1).standard_normal((48000, 2)) * 0.3).astype(np.float32),
+    ],
+    ids=["mono-sine", "stereo-differing", "noise"],
+)
+def test_true_peak_matches_a_whole_file_reference(signal: np.ndarray) -> None:
+    """The streaming meter must equal an unblocked per-channel resample, exactly."""
+    assert m.true_peak_db(signal, 48000) == pytest.approx(whole_file_true_peak(signal), abs=1e-6)
+
+
+def test_true_peak_does_not_depend_on_block_size() -> None:
+    """The old implementation read +0.76 dB high with its default 1 s blocks.
+
+    Block edges are an artefact of the implementation, not a property of the signal, so
+    the answer must not move when the block size does.
+    """
+    x = faded_sine(2.0, 4800.0, 67.5)
+    values = [m.true_peak_db(x, 48000, block_s=b) for b in (0.05, 0.25, 1.0, 2.0, 10.0)]
+    assert max(values) - min(values) < 1e-9
+
+
+def test_true_peak_sees_per_channel_peaks_not_the_collapsed_envelope() -> None:
+    """True peak is per channel; collapsing to max(|L|,|R|) first is a different signal."""
+    x = np.stack([faded_sine(2.0, 1000.0, 0.0), faded_sine(2.0, 3170.0, 0.0)], axis=1)
+    collapsed = m.true_peak_db(np.max(np.abs(x), axis=1), 48000)
+    per_channel = m.true_peak_db(x, 48000)
+    # The collapsed envelope is a different, rectified signal: it oversamples into
+    # artificial peaks and reads ~0.12 dB high here. They must not agree.
+    assert abs(per_channel - collapsed) > 0.05
+    assert per_channel == pytest.approx(whole_file_true_peak(x), abs=1e-6)
+
+
+def test_true_peak_finds_the_intersample_peak() -> None:
+    """0.9 amplitude at fs/4, 45 degrees: samples read -3.9 dBFS, truth is -0.915."""
+    x = faded_sine(2.0, 12000.0, 45.0)
+    assert m.sample_peak_db(x) < -3.5
+    assert m.true_peak_db(x, 48000) == pytest.approx(20 * math.log10(0.9), abs=0.05)
+
+
 def test_true_peak_never_reads_below_sample_peak() -> None:
     """Property: oversampling can only find higher peaks, never lower ones."""
     rng = np.random.default_rng(3)
