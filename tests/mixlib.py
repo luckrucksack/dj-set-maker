@@ -90,6 +90,14 @@ def _write_attrs(conn, track, bpm: float, camelot: str, lufs: float) -> None:
         ("beat_grid", {
             "first_downbeat_s": 0.0,
             "bpm": bpm,
+            # A synthetic grid is exact, so coarse and refined agree; the fields still have to
+            # be present, because the engine reports them and a missing one reads as "unknown".
+            "bpm_coarse": bpm,
+            "grid_quantisation_s": 0.020,
+            "period_s": period,
+            "period_resolution_s": 0.020 / max(n_beats - 1, 1),
+            "refined_over_intervals": max(n_beats - 1, 0),
+            "refined_over_span_s": period * max(n_beats - 1, 0),
             "n_beats": n_beats,
             "beats": beats,
             "downbeats": downbeats,

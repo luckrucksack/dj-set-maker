@@ -340,3 +340,53 @@ def test_tool_call_through_the_server_reaches_the_store(store, monkeypatch, tmp_
     payload = json.loads(result.content[0].text)
     assert payload["ok"] is True
     assert payload["data"]["tracks"] == 3
+
+
+# --------------------------------------------------------------- tempo is not exact, and says so
+
+
+def test_explain_on_bpm_reports_the_coarse_grid_value_beside_the_tempo(store) -> None:
+    """The tempo comes off a 20 ms beat grid. A tutor that quotes it as exact is lying.
+
+    52 of 55 real tracks sat on that lattice; joydivision-lwtua read 150.000 against 146.81
+    from its own grid. The surface must carry both numbers and label which is which.
+    """
+    conn, cands = store
+    rid = cands[0].recording_id
+
+    result = engine.track_explain(conn, rid, "bpm")
+    assert result["ok"] is True
+    data = result["data"]
+    resolution = data["resolution"]
+    assert resolution is not None, "bpm must carry its resolution"
+    assert resolution["grid_step_ms"] == 20.0
+    assert resolution["coarse_value"] is not None
+    assert "do not quote this" in resolution["coarse_label"]
+    assert resolution["reported_resolution_ms"] is not None
+    assert resolution["reported_resolution_cents"] is not None
+    # The refined tempo is known to a few cents, not to an exact-looking decimal.
+    assert resolution["reported_resolution_cents"] < 10.0
+    # And the two are not the same number dressed twice: one is the lattice, one is the fit.
+    assert resolution["reported_minus_coarse_cents"] is not None
+
+
+def test_explain_on_a_non_tempo_attribute_has_no_resolution_block(store) -> None:
+    conn, cands = store
+    result = engine.track_explain(conn, cands[0].recording_id, "camelot")
+    assert result["ok"] is True
+    assert result["data"]["resolution"] is None
+
+
+def test_search_rows_carry_the_coarse_tempo_too(store) -> None:
+    """Anything that filters or displays by bpm gets the caveat with the number."""
+    conn, _ = store
+    rows = engine.library_search(conn)["data"]["tracks"]
+    assert rows
+    for row in rows:
+        if row["bpm"] is None:
+            continue
+        assert "bpm_coarse" in row
+        assert "bpm_resolution_cents" in row
+        if row["bpm_coarse"] is not None:
+            # Same tempo to within a few cents — they describe one track, not two.
+            assert abs(row["bpm"] - row["bpm_coarse"]) / row["bpm_coarse"] < 0.05

@@ -19,6 +19,7 @@ wrong, what the valid range was, and what to try instead.
 from __future__ import annotations
 
 import json
+import math
 import os
 import sqlite3
 import threading
@@ -164,7 +165,9 @@ def library_search(
                (SELECT value_json FROM v_attribute_resolved v
                  WHERE v.recording_id = r.recording_id AND v.name = 'key' LIMIT 1) AS key_json,
                (SELECT value_json FROM v_attribute_resolved v
-                 WHERE v.recording_id = r.recording_id AND v.name = 'energy' LIMIT 1) AS energy_json
+                 WHERE v.recording_id = r.recording_id AND v.name = 'energy' LIMIT 1) AS energy_json,
+               (SELECT value_json FROM v_attribute_resolved v
+                 WHERE v.recording_id = r.recording_id AND v.name = 'beat_grid' LIMIT 1) AS grid_json
           FROM recording r
          ORDER BY r.artist, r.title
         """
@@ -197,6 +200,11 @@ def library_search(
                 "artist": row["artist"],
                 "path": row["path"],
                 "bpm": bpm,
+                # The tempo comes off a 20 ms beat grid; say so here rather than letting a
+                # caller assume the number is exact. bpm is refined, bpm_coarse is the grid.
+                "bpm_coarse": _val_grid(row["grid_json"], "bpm_coarse"),
+                "bpm_resolution_cents": _resolution_cents(_val_grid(row["grid_json"], "period_s"),
+                                                          _val_grid(row["grid_json"], "period_resolution_s")),
                 "camelot": camelot_v,
                 "key": key_v,
                 "energy": energy,
@@ -279,6 +287,7 @@ def track_explain(conn: sqlite3.Connection, recording_id: str, attribute: str) -
             else winner.provenance,
             "verification_status": winner.verification_status,
             "decided_by": decided_by,
+            "resolution": _tempo_resolution(conn, recording_id, attribute, winner.value),
             "observations": observations,
             "disagreement": len({json.dumps(o["value"], sort_keys=True) for o in observations}) > 1,
             "ranking_rule": [{"criterion": c, "rule": r} for c, r in RANKING_RULE],
@@ -289,6 +298,67 @@ def track_explain(conn: sqlite3.Connection, recording_id: str, attribute: str) -
             ),
         }
     )
+
+
+def _val_grid(grid_json: Any, key: str) -> Any:
+    """One field out of a beat_grid value, or None. The grid nests under {"value": {...}}."""
+    try:
+        value = json.loads(grid_json)["value"] if isinstance(grid_json, str) else grid_json
+        return value.get(key) if isinstance(value, dict) else None
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _resolution_cents(period_s: Any, resolution_s: Any) -> float | None:
+    """How finely the period is known, in cents. None when the grid does not say."""
+    if not period_s or not resolution_s:
+        return None
+    return round(1200.0 * math.log2(1.0 + float(resolution_s) / float(period_s)), 2)
+
+
+def _tempo_resolution(conn: sqlite3.Connection, recording_id: str, attribute: str, winner_value: Any) -> dict | None:
+    """The caveat on a tempo, stated in the same breath as the value.
+
+    beat_this places beats on a 50 Hz frame grid, so the median interval lands on a 20 ms
+    lattice and 60/(0.02*n) can be 20-40 cents from the truth while looking exact. The reported
+    bpm is refined over a gapless run; this block says what the grid itself claimed and how far
+    apart they are, so no reader has to guess which one they are looking at.
+    """
+    if attribute != "bpm":
+        return None
+    row = conn.execute(
+        """SELECT value_json FROM v_attribute_resolved
+            WHERE recording_id = ? AND name = 'beat_grid' LIMIT 1""",
+        (recording_id,),
+    ).fetchone()
+    if row is None:
+        return None
+    coarse = _val_grid(row["value_json"], "bpm_coarse")
+    period_s = _val_grid(row["value_json"], "period_s")
+    res_s = _val_grid(row["value_json"], "period_resolution_s")
+    step_s = _val_grid(row["value_json"], "grid_quantisation_s")
+    n_used = _val_grid(row["value_json"], "refined_over_intervals")
+    if coarse is None:
+        return None
+
+    cents_from_coarse = None
+    if winner_value and coarse:
+        cents_from_coarse = round(1200.0 * math.log2(float(winner_value) / float(coarse)), 1)
+
+    return {
+        "grid_step_ms": round(float(step_s) * 1000.0, 1) if step_s else None,
+        "coarse_value": coarse,
+        "coarse_label": "the raw 20 ms beat grid; do not quote this as the tempo",
+        "reported_minus_coarse_cents": cents_from_coarse,
+        "reported_resolution_ms": round(float(res_s) * 1000.0, 3) if res_s else None,
+        "reported_resolution_cents": _resolution_cents(period_s, res_s),
+        "averaged_over_intervals": n_used,
+        "note": (
+            "Beats sit on a 20 ms grid, so a single inter-beat interval cannot be more precise "
+            "than that. The reported tempo is averaged over one gapless run, which is why it can "
+            "differ from the coarse value by tens of cents."
+        ),
+    }
 
 
 def _rank_key(obs: dict, criterion: str) -> Any:
