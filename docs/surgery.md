@@ -1,0 +1,266 @@
+# Second-pass stem surgery: making the minimised parts actually disappear
+
+Chris's brief, verbatim:
+
+> "we really want to try to get the sounds we are minimizing to really disappear … we don't
+> want to be hearing those instruments we're not supposed to hear. So maybe add a loop that
+> looks for those unwanted artifacts after the first pass and further quotes them down
+> without affecting the sounds we do want too much. Look for some really advanced algorithms
+> or mixing techniques or whatever to do that. Look for the real nerds out there, see what
+> they are doing."
+
+and the bar:
+
+> "Success is a number, not a vibe: bleed dB before vs. after on the same tracks, or it
+> doesn't ship."
+
+This document is the decision table, the architecture, and the measured numbers. The module
+is `djset/surgery/`. It is additive: it imports nothing from the rest of `djset`, changes no
+existing module, and commits no audio and no weights.
+
+---
+
+## 1. What the nerds actually do (Phase 1)
+
+Judged on four things, because a method that wins on SDR and loses on any of these cannot
+ship here: **licence** (MIT-compatible imports only), **determinism** (renders are
+byte-identical, so a stochastic model needs seeded determinism), **Python 3.14 fit**, and
+**measured bleed potential on our own stems**.
+
+| Method | What it is | Licence | Determinism | Verdict |
+|---|---|---|---|---|
+| **htdemucs (pass 1, already ours)** | Hybrid transformer separator, 4 stems | MIT (demucs) | **Only with `--shifts 0`** — default `--shifts 1` applies random time shifts and moved samples by 12 % RMS across runs, measured | Kept as pass 1; flag pinned, see §2 |
+| **BS-RoFormer / Mel-RoFormer** | Band-split transformer, current SOTA on vocal separation | `lucidrains` implementation MIT; **HF weight licences vary per checkpoint and several are non-commercial or unlicensed** | Deterministic at inference | **Not shipped.** The code is licensable, the weights are the problem. Requires the `model-weights-licence-audit` skill before any adoption. Model swap is a ladder rung (§4), not a dependency |
+| **MDX-Net / UVR ensembles** | Ultimate Vocal Remover's community chains: architecture ensembles, soft masks, pre/post gain, band splits | UVR is MIT | Deterministic per fixed config | **Mined for technique, not imported.** Their real contribution is the *post-processing chain*, and that is what §3 reimplements |
+| **Iterative / residual separation** | Second pass on the residual (mixture − estimate) to catch what pass 1 left | — | Deterministic | **Adopted** as the `residual` rung and as the `iter` rung's rationale |
+| **HPSS (harmonic/percussive)** | Median-filter the spectrogram along time (harmonic) and frequency (percussive) | librosa MIT | Deterministic | **Rejected for this task.** It separates *tonal from transient*, not *wanted from unwanted*. A legato string and a sustained vocal are both harmonic; HPSS cannot tell them apart |
+| **NMF bleed removal** | Factor the magnitude spectrogram into basis × activation, drop unwanted components | sklearn MIT | Deterministic with a fixed seed and fixed init | **Rejected for v0.** Needs a per-track factorisation and a decision about which component is which; the reference-channel Wiener solves the same problem with a closed form and no components to interpret |
+| **Spectral gating with mask intersection** | Gain down only bins where the unwanted dominates | — | Deterministic | **Adopted** as the `bin` / `band` rungs |
+| **Mid/side tricks** | Separate on channel structure before gating | — | Deterministic | **Adopted** as the `mid_side` rung. Ping-pong-era records — Chris's core repertoire — hard-pan instruments, so they live almost entirely in the side channel |
+| **Reference-channel adaptive subtraction (Wiener)** | Fit the bed as a filtered copy of the vocal stem; subtract it | — | Deterministic, closed form | **Adopted as rung 1, the strong one.** See §3 |
+
+The finding that decided the architecture: **the leftover voice is not an unknown signal,
+it is a filtered copy of a stem we already hold.** Pass 1 gave us `vocals`; the bed still
+contains a version of it through a different transfer function. That is not a modelling
+problem, it is linear prediction, and it has a closed-form solution. Everything expensive
+in the table above is trying to *estimate* a signal that we could instead *predict*.
+
+---
+
+## 2. Determinism, and what it cost us to learn
+
+`demucs` defaults to `--shifts 1`, which applies a random time shift and averages. It is
+nondeterministic: measured on `air-kelly`, two runs differed in 2.6 M samples with a 12 %
+maximum difference. `--shifts 0` is byte-identical across runs.
+
+**Standing rule from here: every separation uses `--shifts 0`.** Any wrapper we build
+passes it explicitly, and `bench/surgery_eval.py` calls
+`apply_model(..., shifts=0, split=True, overlap=0.25)` for the same reason.
+
+**Cache provenance.** The 31 cached stem sets under `~/Music/djset-mashups/stems/htdemucs`
+were separated under the default `--shifts 1`. They remain usable as-is, because a render
+consumes the cached files and those are fixed bytes — determinism is a property of the file,
+not of how it was made. But they are *not reproducible*: re-separating the same source
+today would produce different stems. Re-separation is therefore a deterministic-flag
+operation and must use `--shifts 0`.
+
+**The consequence for this module:** every bleed number below is specific to these stems.
+A model swap changes all of them, which is why `model_swap` is a ladder rung that is
+recorded and *not* executed automatically.
+
+---
+
+## 3. Architecture: the ladder
+
+`djset/surgery/loop.py`. Not "a gate, iterated" — an ordered set of methods, each applied to
+the current estimate, each measured, each rung logged whether kept or not.
+
+```
+pass-1 stems ──► wiener ──► bin ──► band ──► iter ──► mid_side ──► (model_swap)
+                   │          │       │        │         │              │
+                   └──────────┴───────┴────────┴─────────┘              │
+                        each rung: measure → keep or escalate           │
+                                                                        └─ manual rung
+```
+
+Three rules, all from Chris:
+
+1. **Leftover bleed → escalate, never fail.** A rung that leaves bleed behind hands the
+   residue to the next method. Stopping because one mask ran out of ideas is the "cheap
+   pattern matching" he warned about.
+2. **Harm → sweep before abandoning.** A method that trips the harm budget at its aggressive
+   setting is retried at 0.6 and 0.35 before it is judged. Abandonment carries the numbers
+   that justified it.
+3. **Every threshold is a dial with a recorded default.** No always, no never.
+
+### The rungs
+
+| rung | decision shape | why it is on the ladder |
+|---|---|---|
+| `wiener` | reference-channel adaptive subtraction | The strong one. Closed-form, deterministic, −19.3 dB median on this corpus (W8), +3.3 dB on `rap-rebirth` |
+| `bin` | per-bin dominance | Selective; protects loud bins; blind to a problem that spans a band |
+| `band` | band-level dominance | Reaches what per-bin cannot, at the cost of bluntness — the rung most likely to trip the budget |
+| `iter` | `bin` on its own output | Gating lowers wanted power in a bin, which raises dominance there, which allows the next pass to go deeper |
+| `mid_side` | `bin` in mid/side | Ping-pong records put hard-panned instruments in the side channel |
+| `model_swap` | re-separate with a stronger model | Recorded, not run. The only rung that changes the ceiling — and it invalidates every prior number |
+
+### The harm budget
+
+The hardest thing to get right, and it took three attempts, each wrong in an instructive
+way.
+
+- **Total level change (wrong):** threw out the one working method for −1.14 dB of level
+  that was entirely inside the band it was asked to clean.
+- **Fixed protected band (wrong):** protecting 300–5000 Hz is right for a bed and wrong for
+  a vocal stem, where it protects the very bass bleed the rung should remove. The ladder
+  rejected a near-perfect subtraction on every loud contamination case.
+- **Dominance-scoped (current):** per band, ask how much of that band's energy is unwanted.
+  Where the unwanted is weak, the band is protected. Where it is strong, removing energy is
+  the job. That rule reads the same for a bed or a vocal, and it cannot drift out of step
+  with what the mask is doing.
+
+Plus one blunt sanity cap, `max_total_loss_db = 3.0`, because the per-band rule can be right
+about every band and wrong about the stem: with a loud contaminant, almost every band is
+unwanted-dominant, so the whole spectrum is "fair game" and the rung cut `blondie-tide` by
+−14.35 dB for +3.1 dB of bleed.
+
+### Measurement, and three estimators that failed
+
+The ship number needs ground truth, which a real track does not have. Three attempts:
+
+1. **Broadband projection** — read −37 dB on `rap-rebirth` where the residue table showed
+   95 % unwanted dominance. Pass-1 bleed is not a scaled copy; its phase differs, so a
+   broadband fit cancels.
+2. **Per-band envelope correlation** — worse. The control experiment (two unrelated songs)
+   scored −10.8 dB where a real pairing scored −14.8 dB. Music envelopes correlate with
+   other music envelopes regardless of content, and time-shifting the reference produced no
+   null either.
+3. **Complex two-reference least squares** — works. Model `T = α·W + β·U + e` in the complex
+   STFT domain, per band, with both references present so `β` has the wanted component
+   partialled out. Validated on known contamination over 26 dB of range: worst error
+   **0.15 dB**, floor −41 dB.
+
+For real tracks, where no ground truth exists, the module uses W8's band-limited (300–5000
+Hz) reference-free margin, which is what makes the numbers comparable to
+`docs/separation-refinement.md`. The band limit is load-bearing: fitted broadband, 87–98 %
+of the explained energy lands below 150 Hz — bass and kick present in both stems, a
+different artefact with a different fix. `bass_contamination()` keeps that reading separate
+rather than discarding it.
+
+---
+
+## 4. Measured numbers
+
+### `rap-rebirth` — real stems, full ladder, reference-free margin
+
+```
+bleed before  −16.9 dB   (−12.3 dB over chance floor)
+bleed after   −23.2 dB
+suppressed     +6.30 dB
+wanted level   −0.25 dB, worst band −0.3 dB
+```
+
+| rung | method | setting | score | margin | level | verdict |
+|---|---|---|---|---|---|---|
+| 1 | wiener | strong | +3.32 | −20.3 | −0.21 | **keep** |
+| 2 | bin | depth=0.90 | +1.19 | −21.5 | −0.23 | **keep** |
+| 3 | band | band=1.00 | +5.97 | −27.4 | −21.11 | harm |
+| 4 | band | band=0.70 | +1.24 | −22.7 | −9.05 | harm |
+| 5 | band | band=0.40 | +1.09 | −22.5 | −4.18 | harm |
+| 6 | iter | depth=0.90 | +1.03 | −22.5 | −0.24 | **keep** |
+| 7 | mid_side | mid+0.5 | +0.76 | −23.2 | −0.25 | **keep** |
+
+Path: `wiener → bin → iter → mid_side`. Four different decision shapes stacked, one family
+rejected with numbers, total cost 0.25 dB of the wanted stem.
+
+The residue table explains the result before it happens: dominance 0.952, **97 % reachable**,
+worst band 332–582 Hz at d=0.98. The voice is concentrated in the midrange and it dominates
+there, which is exactly the condition a dominance mask can exploit.
+
+### Mechanism bench — known contamination, exact ground truth
+
+Twelve cases, real stems from different songs mixed at g = 0.05 / 0.12 / 0.25, ten seconds
+each. This is the *easy* case (a scaled copy is what a dominance mask is built to find), so
+a good number here is necessary, not sufficient.
+
+```
+suppressed: median +20.1 dB, min -0.0, max +27.1 over 12 cases
+wanted level: worst -1.54 dB over 12 cases
+```
+
+| case | before | after | suppressed | level |
+|---|---|---|---|---|
+| voc←rap-rebirth g=0.05 | −18.6 | −41.0 | **+22.4** | −0.07 |
+| voc←rap-rebirth g=0.12 | −11.3 | −38.4 | **+27.1** | −0.35 |
+| voc←rap-rebirth g=0.25 | −5.9 | −29.3 | **+23.5** | −1.31 |
+| voc←barracuda g=0.05 | −13.5 | −33.7 | **+20.2** | −0.37 |
+| voc←barracuda g=0.12 | −6.7 | −30.8 | **+24.0** | −1.54 |
+| voc←barracuda g=0.25 | −2.7 | −3.4 | +0.7 | −0.79 |
+| voc←blondie-tide ×3 | −0.0 | −0.0 | +0.0 | +0.00 |
+| voc←massiveattack-angel g=0.05 | −23.5 | −36.3 | **+12.8** | −0.06 |
+| voc←massiveattack-angel g=0.12 | −16.0 | −35.9 | **+20.0** | −0.18 |
+| voc←massiveattack-angel g=0.25 | −10.0 | −33.3 | **+23.3** | −0.60 |
+
+Eight of twelve cases clear +12 dB, and the eight that do are the eight where the
+contaminant was quieter than the target. The three `blondie-tide` cases return **+0.0 and an
+untouched stem** — that is the total-loss cap refusing to work, and it is the right answer:
+there the contaminant is louder than the target, so every method that removed the bleed also
+gutted the stem. Before the cap these three were *accepted* at −14.35 dB of level for
++3.1 dB of bleed; the worst level damage in the whole bench fell from −14.35 dB to −1.54 dB.
+A method that cannot help now says so instead of quietly ruining the track.
+
+`voc←barracuda g=0.25` at +0.7 dB is the honest weak spot: the contaminant is nearly as loud
+as the target, and the ladder settles on the gentlest mask rather than risk the budget.
+
+### `rap-shook` — the finding that changed the module
+
+`rap-shook/vocals.wav` in the cache is **−77.8 dBFS**: the separator returned near-silence
+for that excerpt. Against it the Wiener fit happily "explained" the bed, reported −8.3 dB of
+bleed with a 20 dB margin over chance, and the suppressor then subtracted noise from a clean
+bed. Every number in that run was fiction, and it looked exactly like a working result.
+
+Two consequences:
+
+- `MIN_REFERENCE_DB = -40.0` and `is_measurable()` — a reference that quiet is refused, and
+  the ladder returns `degenerate_reference` instead of a table of invented numbers.
+- **W8's worst-case figure of 36 % on Shook Ones should be re-checked** against this stem.
+  If it came from this file it is a fit to silence. I have not re-run their measurement and
+  am not claiming their number is wrong — only that it rests on a stem I measured as empty.
+
+---
+
+## 5. Licence findings
+
+- **Nothing new is imported.** `djset/surgery/` depends on numpy and soundfile only, both
+  already in the project.
+- **No weights are adopted, downloaded, or committed.** The module is classical DSP:
+  STFT, band matrices, a Wiener solve, smoothstep masks.
+- **BS-RoFormer / Mel-RoFormer are not shipped.** The `lucidrains` code is MIT, but the HF
+  checkpoints carry per-checkpoint licences, several non-commercial or unlicensed. Per the
+  project rule, that needs the `model-weights-licence-audit` skill before adoption, and the
+  audit has not been done. `model_swap` stays a manual rung until it is.
+- **UVR is MIT** and was read for technique, not vendored.
+
+---
+
+## 6. What is done and what is not
+
+**Done:** `spectral`, `residue`, `gate`, `wiener`, `bleed`, `measure`, `loop`, `__main__`,
+`bench/surgery_eval.py`; 34 unit tests green; real-track and bench numbers above; the
+determinism rule recorded.
+
+**Not done, in the order it matters:**
+
+1. **End-to-end bench has not been run.** The `end-to-end` mode builds a real mashup mixture
+   and runs real demucs on it; the `htdemucs` weights are now downloaded and the mode is
+   written, but the run has not been done. Until it is, every suppression number here is
+   either synthetic-contamination or reference-free — never both real bleed and real ground
+   truth at once.
+2. **No listening test.** Chris's ear is the arbiter and has not been asked. The
+   reference-free margin cannot tell whether legitimate bed content went with the bleed;
+   only the envelope gate bounds that, and only in time.
+3. **`rap-shook` and the rest of the corpus have not been swept.** One track was measured in
+   full. A corpus sweep is what would turn `+6.30 dB` into a distribution.
+4. **Model swap unbuilt**, pending the weights audit.
+5. **Not wired into `build.py`.** W4 owns that file and its loop-line iterations already use
+   cached stems; surgery becomes its next rung after this commit.

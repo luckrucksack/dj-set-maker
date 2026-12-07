@@ -1,0 +1,140 @@
+"""The measurement layer, tested against known contamination.
+
+The central claim of :mod:`djset.surgery.measure` is that the complex two-reference fit
+recovers a bleed level to within a fraction of a dB. That is checkable exactly: build
+``target = wanted + g·unwanted`` and the answer is ``20·log10(g)``. Anything that fails
+this test cannot produce a ship number.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from djset.surgery.measure import (
+    HarmBudget,
+    band_bleed_db,
+    bleed_db,
+    evaluate,
+    level_delta_db,
+    removed_db,
+    spectral_delta_db,
+)
+from djset.surgery.spectral import StftConfig
+
+
+def _musiclike(n: int, seed: int, channels: int = 2) -> np.ndarray:
+    """Broadband noise plus partials that depend on ``seed``.
+
+    The seed-dependence is load-bearing, not cosmetic. A two-reference fit needs the two
+    references to be spectrally *distinguishable*; when both carry the same partials the
+    2×2 system is nearly singular and the bleed estimate is garbage no matter how good the
+    estimator is. Two real songs differ this way and two identical test tones do not —
+    an earlier version of this fixture used fixed partials and made a correct estimator
+    look broken.
+    """
+    rng = np.random.default_rng(seed)
+    t = np.arange(n, dtype=np.float64) / 44100.0
+    x = rng.standard_normal((n, channels)) * 0.05
+    base = 110.0 * (1.0 + 0.37 * (seed % 7))
+    for k, f in enumerate((base, base * 3.1, base * 8.3, base * 17.0)):
+        x += (0.2 / (k + 1)) * np.sin(2 * np.pi * f * t)[:, None]
+    return x.astype(np.float32)
+
+
+def test_bleed_db_recovers_a_known_gain() -> None:
+    cfg = StftConfig()
+    wanted = _musiclike(44100, seed=1)
+    unwanted = _musiclike(44100, seed=2)
+    for g in (0.05, 0.12, 0.25):
+        target = wanted + g * unwanted
+        measured = bleed_db(target, wanted, g * unwanted, cfg=cfg)
+        expected = 20.0 * np.log10(g)
+        assert abs(measured - expected) < 1.0, (
+            f"g={g}: measured {measured:.2f} dB, expected {expected:.2f} dB"
+        )
+
+
+def test_bleed_db_is_monotone_in_contamination() -> None:
+    cfg = StftConfig()
+    wanted = _musiclike(22050, seed=3)
+    unwanted = _musiclike(22050, seed=4)
+    levels = [bleed_db(wanted + g * unwanted, wanted, g * unwanted, cfg=cfg) for g in (0.02, 0.1, 0.4)]
+    assert levels[0] < levels[1] < levels[2]
+
+
+def test_clean_target_reads_at_the_floor() -> None:
+    cfg = StftConfig()
+    wanted = _musiclike(22050, seed=5)
+    unwanted = _musiclike(22050, seed=6)
+    # No contamination at all: the fit has nothing to explain and must say so.
+    assert bleed_db(wanted, wanted, unwanted, cfg=cfg) < -20.0
+
+
+def test_band_bleed_returns_one_number_per_band() -> None:
+    cfg = StftConfig()
+    wanted = _musiclike(22050, seed=7)
+    unwanted = _musiclike(22050, seed=8)
+    bands = band_bleed_db(wanted + 0.1 * unwanted, wanted, 0.1 * unwanted, cfg=cfg, n_bands=12)
+    assert len(bands) == 12
+    assert all(b <= 0.0 for b in bands)
+
+
+def test_level_and_removed_are_exact_on_a_scalar_gain() -> None:
+    x = _musiclike(10000, seed=9)
+    assert abs(level_delta_db(0.5 * x, x) - (-6.02)) < 0.01
+    # Removing half the amplitude leaves a difference of the same size.
+    assert abs(removed_db(0.5 * x, x) - (-6.02)) < 0.01
+
+
+def test_spectral_delta_is_zero_for_an_identical_signal() -> None:
+    x = _musiclike(10000, seed=10)
+    deltas = spectral_delta_db(x, x, n_bands=8)
+    assert max(abs(d) for d in deltas) < 0.01
+
+
+def test_evaluate_reports_bleed_only_when_ground_truth_is_given() -> None:
+    wanted = _musiclike(10000, seed=11)
+    unwanted = _musiclike(10000, seed=12)
+    without = evaluate(wanted, wanted)
+    assert without.bleed_db is None
+    with_truth = evaluate(wanted + 0.1 * unwanted, wanted, true_wanted=wanted, true_unwanted=0.1 * unwanted)
+    assert with_truth.bleed_db is not None
+
+
+def test_harm_budget_passes_a_no_op() -> None:
+    x = _musiclike(20000, seed=13)
+    unwanted = _musiclike(20000, seed=14)
+    assert HarmBudget().violations(x, x, unwanted) == ()
+
+
+def test_harm_budget_catches_a_gutted_stem() -> None:
+    """The blondie-tide case: a rung that cut −14 dB for +3 dB of bleed must not pass."""
+    x = _musiclike(20000, seed=15)
+    unwanted = _musiclike(20000, seed=16)
+    gutted = 0.2 * x
+    problems = HarmBudget().violations(gutted, x, unwanted)
+    assert any("total level" in p for p in problems), problems
+
+
+def test_harm_budget_protects_bands_the_unwanted_does_not_occupy() -> None:
+    """A quiet reference in a band means any loss there is damage, not cleaning."""
+    x = _musiclike(20000, seed=17)
+    # Unwanted lives in the mids only; the bass of the wanted stem must survive untouched.
+    unwanted = np.zeros_like(x)
+    unwanted[:, :] = 1e-6
+    after = x.copy()
+    after[:, :] *= 0.25  # broad damage everywhere, including where the reference is absent
+    problems = HarmBudget().violations(after, x, unwanted)
+    assert problems, "a quartered stem against a near-silent reference must trip the budget"
+
+
+def test_harm_budget_thresholds_are_dials() -> None:
+    """Raising a dial must let through what the default refused — no 'always' behaviour."""
+    x = _musiclike(20000, seed=18)
+    unwanted = _musiclike(20000, seed=19)
+    gutted = 0.3 * x
+    strict = HarmBudget(max_total_loss_db=1.0)
+    loose = HarmBudget(max_total_loss_db=20.0)
+    assert strict.violations(gutted, x, unwanted)
+    assert not any("total level" in p for p in loose.violations(gutted, x, unwanted))
