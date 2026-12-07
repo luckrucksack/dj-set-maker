@@ -37,7 +37,6 @@ and the whole rung table is kept, because Chris asked for the path, not the endp
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 import time
 from dataclasses import dataclass
@@ -51,6 +50,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from djset.surgery import GateConfig, HarmBudget, LadderResult, StftConfig
 from djset.surgery.loop import run
 from djset.surgery.measure import evaluate
+from djset.surgery.report import plain as _plain, write_json as _write_json
 
 STEMS = Path("/Users/chriscoon/Music/djset-mashups/stems/htdemucs")
 
@@ -207,49 +207,6 @@ def print_case(row: dict[str, object]) -> None:
         f"({sup:+5.1f})  level {row['level_db']:+6.2f}  "
         f"removed {row['removed_db']:+6.1f}  {row['path']}"
     )
-
-
-def _plain(o: object) -> object:
-    """Recursively coerce numpy scalars and arrays to JSON-native types.
-
-    A bench run is minutes of compute, and this has now lost a whole table twice to a
-    single un-serialisable scalar — the second time *after* a `default=` hook had been
-    added, because one value slipped past the three isinstance checks. So the coercion is
-    now structural rather than a hook: walk the payload and convert every leaf. Anything
-    with `.item()` is a scalar by numpy's own definition; arrays become lists; numpy bools
-    become bools (note `type(np.True_).__name__ == 'bool'`, which is why the earlier
-    `default=` hook reported "Object of type bool is not JSON serializable" while looking
-    like a plain bool). Unknown objects still raise, with their type, rather than being
-    stringified into a report that would then be quietly wrong.
-    """
-    if o is None or isinstance(o, (bool, int, float, str)):
-        return o
-    if isinstance(o, np.bool_):
-        return bool(o)
-    if isinstance(o, np.integer):
-        return int(o)
-    if isinstance(o, np.floating):
-        return float(o)
-    if isinstance(o, np.ndarray):
-        if o.ndim == 0:
-            # `.tolist()` on a 0-d array returns a bare scalar, not a list.
-            return _plain(o.item())
-        return [_plain(x) for x in o.tolist()]
-    if isinstance(o, dict):
-        return {str(k): _plain(v) for k, v in o.items()}
-    if isinstance(o, (list, tuple)):
-        return [_plain(x) for x in o]
-    item = getattr(o, "item", None)
-    if callable(item):
-        return _plain(item())
-    raise TypeError(f"not JSON serialisable: {type(o).__name__}")
-
-
-def _write_json(path: Path, payload: object) -> None:
-    """Write a report, or raise before touching the file. Never a half-written table."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = json.dumps(_plain(payload), indent=2)
-    path.write_text(text)
 
 
 def main(argv: list[str] | None = None) -> int:
