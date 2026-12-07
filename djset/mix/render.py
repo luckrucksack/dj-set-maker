@@ -27,6 +27,7 @@ import soundfile as sf
 from djset.mix.dsp import apply_eq, apply_lowpass, db_to_gain, limit
 from djset.mix.keylock import get_stretcher
 from djset.mix.project import plan_from_snapshot
+from djset.render import measure as meter
 
 _EPS = 1e-9
 
@@ -240,7 +241,7 @@ def render(
         master[out_s:out_e] += chunk * vol[:, None].astype(np.float32)
 
     if target_lufs is not None:
-        measured = _lufs(master, sr)
+        measured = meter.lufs(master, sr)
         if measured is not None:
             master *= db_to_gain(target_lufs - measured)
     limited = limit(master, sr, ceiling_db=ceiling_db)
@@ -256,23 +257,29 @@ def render(
     out.parent.mkdir(parents=True, exist_ok=True)
     sf.write(out, audio, sr, subtype="PCM_24" if project.get("bit_depth") == 24 else "PCM_16")
 
-    peak = float(np.max(np.abs(audio))) if audio.size else 0.0
-    rms = float(np.sqrt(np.mean(np.square(audio, dtype=np.float64)))) if audio.size else 0.0
-    clipped = int(np.count_nonzero(np.abs(audio) >= 0.999))
+    # One meter, the same one the mashup path uses. Sample peak and true peak are different
+    # numbers and the difference is the point: the ceiling is checked on the oversampled
+    # signal, which is what a converter sees.
+    #
+    # The limiter already measured the true peak, with this same function, on the audio it
+    # returned; the 50 ms tail fade above can only lower it, so that figure is an upper
+    # bound and passing it saves a second 4x pass over the whole mix. LRA is not requested
+    # here: nothing reads it yet and it costs seconds on a long mix.
+    metered = meter.measure(
+        audio, sr, true_peak=limited.true_peak_db, want_lufs=measure, want_lra=False
+    )
 
     return RenderResult(
         path=str(out),
         sample_rate=sr,
         channels=int(audio.shape[1]),
         duration_s=len(audio) / sr,
-        peak_db=20 * math.log10(max(peak, 1e-9)),
-        # Sample peak and true peak are different numbers and the difference is the point:
-        # the ceiling is checked on the oversampled signal, which is what a converter sees.
-        true_peak_db=limited.true_peak_db,
-        rms_db=20 * math.log10(max(rms, 1e-9)),
-        lufs=_lufs(audio, sr) if measure else None,
-        clipped_samples=clipped,
-        silence_gaps=_silence_gaps(audio, sr),
+        peak_db=metered.sample_peak_db,
+        true_peak_db=metered.true_peak_db,
+        rms_db=metered.rms_db,
+        lufs=metered.lufs,
+        clipped_samples=metered.clipped_samples,
+        silence_gaps=list(metered.silence_gaps),
         sections=_sections(plan, audio, sr, tempo, t0) if measure else [],
         keylock=mode,
         master_bpm=float(project.get("master_tempo") or 0.0),
@@ -282,15 +289,6 @@ def render(
         beats=tempo.total_beats,
         span_beats=(span_a, span_b),
     )
-
-
-def _lufs(audio: np.ndarray, sr: int) -> float | None:
-    try:
-        import pyloudnorm as pyln
-
-        return float(pyln.Meter(sr).integrated_loudness(audio))
-    except Exception:
-        return None
 
 
 def _sections(plan, audio: np.ndarray, sr: int, tempo, t0: float) -> list[dict]:
@@ -304,11 +302,9 @@ def _sections(plan, audio: np.ndarray, sr: int, tempo, t0: float) -> list[dict]:
         seg = audio[i:j]
         if seg.size == 0:
             return {"rms_db": None, "peak_db": None}
-        rms = float(np.sqrt(np.mean(np.square(seg, dtype=np.float64))))
-        peak = float(np.max(np.abs(seg)))
         return {
-            "rms_db": round(20 * math.log10(max(rms, 1e-9)), 2),
-            "peak_db": round(20 * math.log10(max(peak, 1e-9)), 2),
+            "rms_db": round(meter.rms_db(seg), 2),
+            "peak_db": round(meter.sample_peak_db(seg), 2),
         }
 
     out: list[dict] = []
@@ -354,30 +350,6 @@ def _sections(plan, audio: np.ndarray, sr: int, tempo, t0: float) -> list[dict]:
         )
     out.sort(key=lambda s: s["start_s"])
     return out
-
-
-def _silence_gaps(
-    audio: np.ndarray, sr: int, threshold_db: float = -60.0, min_ms: float = 120.0
-) -> list[dict]:
-    """Runs that are effectively silent. A mix should have none inside its body."""
-    if audio.size == 0:
-        return []
-    mono = np.max(np.abs(audio), axis=1)
-    quiet = mono < db_to_gain(threshold_db)
-    min_run = int(sr * min_ms / 1000.0)
-    gaps: list[dict] = []
-    i, n = 0, quiet.shape[0]
-    while i < n:
-        if not quiet[i]:
-            i += 1
-            continue
-        j = i
-        while j < n and quiet[j]:
-            j += 1
-        if j - i >= min_run:
-            gaps.append({"start_s": round(i / sr, 3), "duration_ms": round((j - i) * 1000 / sr, 1)})
-        i = j
-    return gaps
 
 
 def _sha256(path: Path) -> str:

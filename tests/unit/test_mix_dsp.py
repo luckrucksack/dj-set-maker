@@ -13,6 +13,7 @@ from djset.mix.dsp import (
     db_to_gain,
     equal_power,
     limit,
+    true_peak_db,
 )
 
 SR = 44100
@@ -137,6 +138,29 @@ def test_equal_power_crossfade_sums_to_constant_power() -> None:
     x = np.linspace(0, 1, 200)
     total = equal_power(x, "in") ** 2 + equal_power(x, "out") ** 2
     assert np.allclose(total, 1.0, atol=1e-9)
+
+
+def test_the_limiter_lands_on_its_ceiling_for_noise_not_only_for_tones() -> None:
+    """The ceiling is a promise measured by the true-peak meter, on material that is not a sine.
+
+    Noise is the case that broke the old meter. Collapsing channels before oversampling
+    under-reported a stereo noise peak, so a render could sit over its ceiling while the meter
+    printed exactly -1.000 -- and two shipped keepers did, by 0.04 and 0.11 dB. A tone cannot
+    catch that: on a tone the same collapse reads *high*, which is why the defect survived a
+    suite full of sine waves.
+    """
+    rng = np.random.default_rng(7)
+    x = (rng.standard_normal((SR * 3, 2)) * 0.9).astype(np.float32)
+    out = limit(x, SR, ceiling_db=-1.0)
+    assert true_peak_db(out.audio, SR) <= -1.0 + 0.01
+    assert out.true_peak_db == pytest.approx(true_peak_db(out.audio, SR), abs=1e-9)
+
+
+def test_the_limiter_reports_the_same_peak_the_meter_would() -> None:
+    """One ruler: what the limiter says it achieved is what the meter measures afterwards."""
+    x = _tone(440.0, 2.0, 0.9)[:, None]
+    out = limit(x, SR, ceiling_db=-1.0)
+    assert out.true_peak_db == pytest.approx(true_peak_db(out.audio, SR), abs=1e-9)
 
 
 def test_curve_interpolates_and_clamps() -> None:

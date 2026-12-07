@@ -46,6 +46,7 @@ import soundfile as sf
 from djset.mix.dsp import apply_eq, db_to_gain, limit, true_peak_db
 from djset.mashup.phrase import choose_lead_start, vocal_entries
 from djset.mix.keylock import PhaseVocoderStretcher, RepitchStretcher
+from djset.render import measure as meter
 
 __all__ = [
     "Clock",
@@ -306,35 +307,7 @@ def _band_lufs(audio: np.ndarray, sr: int, lo: float = 300.0, hi: float = 4000.0
 
     sos = butter(4, [lo, min(hi, sr * 0.45)], btype="bandpass", fs=sr, output="sos")
     band = sosfiltfilt(sos, audio, axis=0).astype(np.float32)
-    return _lufs(band, sr)
-
-
-def _lufs(audio: np.ndarray, sr: int) -> float | None:
-    try:
-        import pyloudnorm as pyln
-
-        return float(pyln.Meter(sr).integrated_loudness(audio))
-    except Exception:
-        return None
-
-
-def _silence_gaps(audio: np.ndarray, sr: int, threshold_db: float = -60.0, min_ms: float = 120.0) -> list[dict]:
-    mono = np.max(np.abs(audio), axis=1)
-    quiet = mono < db_to_gain(threshold_db)
-    min_run = int(sr * min_ms / 1000.0)
-    gaps: list[dict] = []
-    i, n = 0, quiet.shape[0]
-    while i < n:
-        if not quiet[i]:
-            i += 1
-            continue
-        j = i
-        while j < n and quiet[j]:
-            j += 1
-        if j - i >= min_run:
-            gaps.append({"start_s": round(i / sr, 3), "duration_ms": round((j - i) * 1000.0 / sr, 1)})
-        i = j
-    return gaps
+    return meter.lufs(band, sr)
 
 
 def _master(
@@ -356,7 +329,7 @@ def _master(
     audio = mix.astype(np.float32, copy=True)
     limited = None
     for _ in range(max(1, passes)):
-        cur = _lufs(audio, sr)
+        cur = meter.lufs(audio, sr)
         if cur is not None:
             audio = (audio * db_to_gain(target_lufs - cur)).astype(np.float32)
         limited = limit(audio, sr, ceiling_db=ceiling_db)
@@ -535,19 +508,13 @@ def lock_report(
 
 
 def measure(audio: np.ndarray, sr: int, ceiling_db: float = -1.0) -> dict:
-    """The numbers a mastering engineer would ask for, measured on the delivered file."""
-    peak = float(np.max(np.abs(audio))) if audio.size else 0.0
-    rms = float(np.sqrt(np.mean(np.square(audio, dtype=np.float64)))) if audio.size else 0.0
-    return {
-        "duration_s": round(len(audio) / sr, 3),
-        "sample_peak_db": round(20 * math.log10(max(peak, 1e-9)), 2),
-        "true_peak_db": round(true_peak_db(audio, sr), 2),
-        "rms_db": round(20 * math.log10(max(rms, 1e-9)), 2),
-        "lufs": (None if (v := _lufs(audio, sr)) is None else round(v, 2)),
-        "clipped_samples": int(np.count_nonzero(np.abs(audio) >= 0.999)),
-        "silence_gaps": _silence_gaps(audio, sr),
-        "ceiling_db": ceiling_db,
-    }
+    """The numbers a mastering engineer would ask for, measured on the delivered file.
+
+    Delegates to :func:`djset.render.measure.measure` — the same meter the mix path uses, so
+    a mashup and a mix cannot disagree about what a peak or a LUFS is. LRA is included here
+    because this is the report a mastering decision is read from.
+    """
+    return {**meter.measure(audio, sr, want_lra=True).as_dict(), "ceiling_db": ceiling_db}
 
 
 RENDERS_INDEX = "renders.json"
@@ -718,8 +685,8 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
     # distance *where they compete*, and lets the bed keep the low end it was built to have.
     lead_mid = _band_lufs(lead_sig, sr)
     bed_mid = _band_lufs(bed_sig, sr)
-    lead_lufs = _lufs(lead_sig, sr)
-    bed_lufs = _lufs(bed_sig, sr)
+    lead_lufs = meter.lufs(lead_sig, sr)
+    bed_lufs = meter.lufs(bed_sig, sr)
     bed_gain = 1.0
     gain_bound_by = "none"
     if lead_mid is not None and bed_mid is not None:
@@ -838,7 +805,7 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
         "limiter_gain_reduction_db": round(limited.gain_reduction_db, 2),
         "target_lufs": spec.target_lufs,
         "loudness_shortfall_db": (
-            None if (m := _lufs(audio, sr)) is None else round(spec.target_lufs - m, 2)
+            None if (m := meter.lufs(audio, sr)) is None else round(spec.target_lufs - m, 2)
         ),
         "checksum": h.hexdigest(),
         "bed_lock_gate": gate,

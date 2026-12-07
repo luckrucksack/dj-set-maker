@@ -234,4 +234,9 @@ def test_rendering_never_touches_the_source_files(tmp_path, fixtures_dir) -> Non
 # before the fix.
 # Re-pinned after the limiter's measured trim: the gain envelope reshapes the waveform, so the
 # processed signal reconstructs peaks the input never had, and one measured trim closes it.
-GOLDEN_SHA256 = "a7d73e7d7eee35c446b013d7949de6bdaf58e855db53558b533a8b031a2e2fb1"
+# Re-pinned when the limiter moved to the corrected true-peak meter (architecture step 2b).
+# The audio did not change: max sample difference between the two builds is 0.000000
+# (-138.5 dB, one float32 ULP), LUFS agrees to six decimals, and both files measure
+# -1.000 dBTP. What changed is a 1e-9 dB trim that used to fire on a float comparison at
+# exactly the ceiling and no longer does. Re-pin only with that kind of evidence.
+GOLDEN_SHA256 = "478199bbb97826fce378909010d0da5ca539470612177726bccdb42ec2b79396"
