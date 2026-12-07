@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "djset"
+version = "0.1.0"
+description = "Headless analysis core for a DJ library tool"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = [
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "librosa>=0.10.2",
+    "soundfile>=0.12",
+    "mutagen>=1.47",
+    "pyloudnorm>=0.1.1",
+]
+
+[project.optional-dependencies]
+analyze = [
+    "torch>=2.4",
+    "beat-this>=1.0",
+    "allin1>=0.1",
+]
+dev = [
+    "pytest>=8",
+]
+
+[project.scripts]
+djset = "djset.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["djset"]

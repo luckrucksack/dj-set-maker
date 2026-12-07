@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+
+class DjsetError(Exception):
+    """Base error for all djset failures."""
+
+    code: str = "internal"
+    exit_code: int = 3
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        track_id: str | None = None,
+        analyzer: str | None = None,
+    ) -> None:
+        self.message = message
+        self.track_id = track_id
+        self.analyzer = analyzer
+        super().__init__(message)
+
+    def __str__(self) -> str:
+        ctx: list[str] = []
+        if self.track_id is not None:
+            ctx.append(f"track_id={self.track_id}")
+        if self.analyzer is not None:
+            ctx.append(f"analyzer={self.analyzer}")
+
+        base = self.message or self.code
+        if ctx:
+            return f"{base} ({', '.join(ctx)})"
+        return base
+
+
+class UsageError(DjsetError):
+    code: str = "usage"
+    exit_code: int = 1
+
+
+class DbNotFound(DjsetError):
+    code: str = "db-not-found"
+    exit_code: int = 1
+
+
+class TrackNotFound(DjsetError):
+    code: str = "track-not-found"
+    exit_code: int = 1
+
+
+class UnsupportedFormat(DjsetError):
+    code: str = "unsupported-format"
+    exit_code: int = 2
+
+
+class DecodeError(DjsetError):
+    code: str = "decode-error"
+    exit_code: int = 2
+
+
+class AudioTooLong(DjsetError):
+    code: str = "audio-too-long"
+    exit_code: int = 2
+
+
+class ModelMissing(DjsetError):
+    code: str = "model-missing"
+    exit_code: int = 2
+
+
+class LicenceNotAccepted(DjsetError):
+    code: str = "licence-not-accepted"
+    exit_code: int = 1
+
+
+class UpstreamFailed(DjsetError):
+    code: str = "upstream-failed"
+    exit_code: int = 2
+
+
+class SchemaVersionMismatch(DjsetError):
+    code: str = "schema-version"
+    exit_code: int = 3
+
+
+class RegistryError(DjsetError):
+    code: str = "registry"
+    exit_code: int = 3
+
+
+class InvalidProvenance(DjsetError):
+    code: str = "invalid-provenance"
+    exit_code: int = 3
+
+
+class ProvenanceMismatch(DjsetError):
+    code: str = "provenance-mismatch"
+    exit_code: int = 3
+
+
+class DbCorrupt(DjsetError):
+    code: str = "db-corrupt"
+    exit_code: int = 3

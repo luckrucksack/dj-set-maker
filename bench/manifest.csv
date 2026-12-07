@@ -1,0 +1,8 @@
+path,key_true,camelot_true,bpm_true,energy_true,source,notes
+tests/fixtures/prog_am_120.wav,A minor,8A,120,,synthetic,Am-F-C-G progression at 120 BPM
+tests/fixtures/prog_c_128.wav,C major,8B,128,,synthetic,C-F-G-C progression at 128 BPM
+tests/fixtures/prog_fsm_124.wav,F# minor,11A,124,,synthetic,F#m-D-A-E progression at 124 BPM
+tests/fixtures/click128.wav,,,128,,synthetic,Click train at 128 BPM
+tests/fixtures/click90.wav,,,90,,synthetic,Click train at 90 BPM
+tests/fixtures/click174.wav,,,174,,synthetic,Click train at 174 BPM
+tests/fixtures/silence_2s.wav,,,,,synthetic,2s silence: tempo raises too few beats

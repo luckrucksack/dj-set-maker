@@ -1,0 +1,17 @@
+models/
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+.pytest_cache/
+.venv/
+*.wav
+*.mp3
+*.ogg
+*.flac
+*.m4a
+*.aiff
+*.aif
+*.opus
+*.wma
+bench/latest.json
