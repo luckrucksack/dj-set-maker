@@ -17,6 +17,11 @@ OUT = pathlib.Path(__file__).with_name("fixtures")
 # Encoded containers the decoder tests need, derived from the synthesised WAVs. Audio cannot be
 # committed, so these are built on demand. `a_minor.flac` is the A-minor progression, not an
 # arbitrary click track — the name is a claim the content keeps.
+#
+# Verified deterministic: deleting all three and rebuilding reproduces byte-identical files
+# (sha256 stable), so a fresh clone encodes the same bytes this tree did and any hash-pinned
+# test stays valid. That holds for one ffmpeg build; a different encoder version may legitimately
+# change the bytes, which is why nothing pins these hashes.
 DERIVED = [
     ("click128.mp3", "click128.wav", ["-c:a", "libmp3lame", "-b:a", "128k"]),
     ("click128.m4a", "click128.wav", ["-c:a", "aac", "-b:a", "128k"]),
