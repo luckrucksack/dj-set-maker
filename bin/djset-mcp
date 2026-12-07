@@ -1,0 +1,10 @@
+#!/bin/sh
+# Start the djset MCP server over stdio, from anywhere.
+#
+# Hermes launches MCP servers without a working directory guarantee, so the repo has to be on
+# sys.path explicitly — `python -m djset.mcp.server` alone only works when cwd is the repo.
+set -e
+here=$(cd "$(dirname "$0")/.." && pwd)
+PYTHONPATH="$here${PYTHONPATH:+:$PYTHONPATH}"
+export PYTHONPATH
+exec "$here/.venv/bin/python" -m djset.mcp.server "$@"

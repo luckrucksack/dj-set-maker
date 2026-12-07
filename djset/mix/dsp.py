@@ -343,6 +343,59 @@ def db_to_gain(db: float) -> float:
     return 10 ** (db / 20.0)
 
 
+def true_peak_envelope(
+    x: np.ndarray, sr: int, factor: int = 4, block_s: float = 1.0
+) -> np.ndarray:
+    """Per-sample peak as a 4x oversampled converter would reconstruct it.
+
+    The limiter must bound what the converter reconstructs, not what the samples happen to be.
+    Limiting on sample peak lets a render read -1.00 dBFS and +0.66 dBTP at once — which is
+    precisely what the first real-audio mix did. Meter and limiter now share this one measure,
+    so they cannot disagree.
+
+    Blockwise with a small overlap, so the envelope never costs 4x the mix in RAM.
+    """
+    mono = x if x.ndim == 1 else np.max(np.abs(x), axis=1)
+    n = int(mono.shape[0])
+    env = np.abs(mono).astype(np.float64, copy=True)
+    if n < 32:
+        return env
+
+    from scipy.ndimage import maximum_filter1d
+    from scipy.signal import resample_poly
+
+    # resample_poly is a polyphase FIR with a real group delay: without aligning for it, the
+    # envelope sits ~10 samples to the side of the peaks it is supposed to bound, and the
+    # limiter lets inter-sample peaks through while believing it bounded them. Measure the
+    # delay once, from the filter itself, rather than trusting a constant.
+    probe = np.zeros(64)
+    probe[32] = 1.0
+    delay_out = int(np.argmax(np.abs(resample_poly(probe, factor, 1))))
+    delay = delay_out // factor
+
+    blk = max(1024, int(sr * block_s))
+    lead = 16 + delay
+    for start in range(0, n, blk):
+        stop = min(start + blk, n)
+        seg_start = max(0, start - lead)
+        seg = mono[seg_start : min(n, stop + lead)]
+        if seg.size < 32:
+            continue
+        up = np.abs(resample_poly(seg, factor, 1))
+        pooled = up[: (up.size // factor) * factor].reshape(-1, factor).max(axis=1)
+        # Two samples of slack either side of the measured delay, so a peak that lands a
+        # fraction of a sample off is still inside the envelope that bounds it.
+        pooled = maximum_filter1d(pooled, size=5, mode="nearest")
+        lo = start - seg_start - delay
+        dst = start + max(0, -lo)
+        lo = max(0, lo)
+        span = min(pooled.size - lo, stop - dst)
+        if span <= 0:
+            continue
+        env[dst : dst + span] = np.maximum(env[dst : dst + span], pooled[lo : lo + span])
+    return env
+
+
 def limit(
     x: np.ndarray, sr: int, ceiling_db: float = -1.0, lookahead_ms: float = 5.0, release_ms: float = 80.0
 ) -> LimitResult:
@@ -355,7 +408,8 @@ def limit(
     that only occasionally touches the ceiling.
     """
     ceiling = db_to_gain(ceiling_db)
-    peak = np.max(np.abs(x), axis=1) if x.ndim > 1 else np.abs(x)
+    # True peak, not sample peak: the ceiling has to mean what the meter says it means.
+    peak = true_peak_envelope(x, sr)
     if peak.size == 0:
         return LimitResult(x, 0.0, -120.0)
 
@@ -387,7 +441,20 @@ def limit(
     out = delayed * smoothed[:, None] if x.ndim > 1 else delayed * smoothed
 
     gr = 20.0 * math.log10(max(float(smoothed.min()), 1e-9))
-    return LimitResult(out.astype(np.float32, copy=False), gr, true_peak_db(out, sr))
+    out = out.astype(np.float32, copy=False)
+
+    # The gain envelope is derived from the *input*, but the gain modulation itself reshapes
+    # the waveform and can create reconstruction peaks the input never had. On the real
+    # 12-minute mix that residual measured -0.28 dBTP against a -1.0 ceiling. One measured
+    # trim closes it; the ceiling is the number the meter prints, so it has to be true.
+    tp = true_peak_db(out, sr)
+    if tp > ceiling_db:
+        trim_db = ceiling_db - tp
+        out = (out * db_to_gain(trim_db)).astype(np.float32, copy=False)
+        gr += trim_db
+        tp = true_peak_db(out, sr)
+
+    return LimitResult(out, gr, tp)
 
 
 def true_peak_db(x: np.ndarray, sr: int, factor: int = 4, block_s: float = 1.0) -> float:

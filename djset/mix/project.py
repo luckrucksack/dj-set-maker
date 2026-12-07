@@ -152,6 +152,19 @@ def plan_placements(
             # Never let the transition eat the track: keep a body of at least MIN_BODY_BARS.
             max_len = max(2.0, available - MIN_BODY_BARS * beat_per_bar)
             length_bars = min(length_bars, max_len / beat_per_bar)
+            # ...and never ask the incoming track for more overlap than it has: a long
+            # transition into a short closer used to push the last tempo segment past its
+            # own start, which is an inverted segment, not a mix.
+            nxt = order[i + 1]
+            nxt_grid = grids.get(nxt.recording_id) or BeatGrid.from_attribute(
+                None, nxt.bpm, nxt.duration_s
+            )
+            nxt_avail = max(0.0, nxt_grid.n_beats)
+            if nxt.duration_s:
+                over_next = nxt_grid.time_at_beat(nxt_avail) - float(nxt.duration_s)
+                if over_next > 0:
+                    nxt_avail = max(1.0, nxt_avail - over_next / nxt_grid._tail_period())
+            length_bars = min(length_bars, max(1.0, nxt_avail / beat_per_bar - MIN_BODY_BARS))
             length_bars = max(1.0, round(length_bars))
             # Two records that cannot be beat-matched are not blended: they are cut. Forcing a
             # blend across 48 BPM needs a ramp, and a ramp at that size is +823 cents of

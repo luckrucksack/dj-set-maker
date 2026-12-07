@@ -1038,10 +1038,53 @@ def _dispatch(
     raise UsageError(f"Unknown command: {cmd}")
 
 
+def _first_run() -> int:
+    """No subcommand: say what this is, what state it is in, and the one next step.
+
+    An empty library is a normal state, not a failure. It gets a sentence and a next command,
+    never a traceback and never a mix of invented tracks.
+    """
+    cfg = Config.resolve()
+    path = Path(cfg.db_path)
+    if not path.exists():
+        print(f"No library yet at {path}.")
+        print("Next: djset db init, then djset scan <folder>, then djset analyze --all.")
+        return 0
+    try:
+        conn = db.connect(path)
+        stats = conn.execute(
+            "SELECT (SELECT COUNT(*) FROM recording), "
+            "        (SELECT COUNT(DISTINCT recording_id) FROM attribute), "
+            "        (SELECT COUNT(*) FROM mix_project)"
+        ).fetchone()
+        tracks, analysed, projects = (int(stats[0]), int(stats[1]), int(stats[2]))
+        conn.close()
+    except sqlite3.Error as exc:
+        print(f"Library at {path} could not be read: {exc}")
+        print("Next: djset db migrate, or move the file aside and run djset db init.")
+        return 0
+
+    if tracks == 0:
+        print(f"Library at {path} is empty — no audio has been ingested yet.")
+        print("Next: djset scan <folder>, then djset analyze --all.")
+        return 0
+    print(
+        f"Library at {path}: {tracks} tracks, {analysed} analysed, {projects} mix projects."
+    )
+    if analysed < tracks:
+        print(f"Next: djset analyze --all ({tracks - analysed} track(s) have no analysis).")
+    else:
+        print("Next: djset sequence, then djset mix build --out mix.wav.")
+    print("All commands: djset --help")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entry point returning an integer exit code."""
     configure_logging()
     raw_argv = list(sys.argv[1:] if argv is None else argv)
+    if not raw_argv:
+        return _first_run()
     json_mode = "--json" in raw_argv
     command_name = _infer_command_name(raw_argv)
 

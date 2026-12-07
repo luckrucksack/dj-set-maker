@@ -327,6 +327,15 @@ def run_batch(
                 stored = queries.get_attributes(conn, tr.track_id)
                 if "energy" in stored:
                     tr.attrs["energy"] = _attr_to_dict(stored["energy"])
+            # The per-track warning is provisional: it fires because library statistics do not
+            # exist *yet*, and finalize has now computed them. Keeping it would report a
+            # problem that no longer exists — 55 of them on a 55-track library.
+            tr.warnings = [
+                w for w in tr.warnings if w.get("code") != "energy-insufficient-library"
+            ]
+        batch_warnings = [
+            w for w in batch_warnings if w.get("code") != "energy-insufficient-library"
+        ]
 
     counts = {
         "ok": sum(1 for tr in track_results if tr.status == "ok"),

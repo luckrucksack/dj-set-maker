@@ -181,12 +181,20 @@ def test_a_preview_window_matches_the_final_render(tmp_path, fixtures_dir) -> No
 
 
 def test_golden_hash_of_a_fixed_project(tmp_path, fixtures_dir) -> None:
-    """A DSP change that alters output must be a deliberate re-pin, not a surprise."""
+    """Determinism, proved twice in one process, then pinned.
+
+    A pinned constant alone proves the file did not change; it says nothing about whether two
+    renders agree. So render the same project twice, assert the two hashes match each other,
+    and only then assert against the pin — which catches a deliberate re-pin as well.
+    """
     conn, cands = seed_library(tmp_path, fixtures_dir, MUSICAL)
     ids, *_ = _build(conn, cands, name="golden")
-    out = tmp_path / "golden.wav"
-    r = render(conn, ids["project_id"], out)
-    assert r.checksum == GOLDEN_SHA256
+    first = render(conn, ids["project_id"], tmp_path / "golden_a.wav")
+    second = render(conn, ids["project_id"], tmp_path / "golden_b.wav")
+    assert first.checksum == second.checksum, (
+        f"two renders of the same project differ: {first.checksum} != {second.checksum}"
+    )
+    assert first.checksum == GOLDEN_SHA256
 
 
 def test_the_render_keeps_the_rests_that_are_in_the_material(tmp_path, fixtures_dir) -> None:
@@ -214,4 +222,16 @@ def test_rendering_never_touches_the_source_files(tmp_path, fixtures_dir) -> Non
 # Pinned 2026-12-06 against the fixture library (prog_am_120, prog_fsm_124, prog_c_128),
 # 8-bar transitions, repitch. A change here means the DSP changed: re-pin deliberately, and
 # say in the commit what changed and why the new number is the right one.
-GOLDEN_SHA256 = "09584cbb0c326aef6eaadc557f04c1008f87867c92d2e60d7d2566ac5b82db98"
+# Re-pinned after the overlap clamp: a transition may no longer ask the incoming track for
+# more overlap than it has, so the 16 s fixtures now get 6-bar transitions with 2 bars of body
+# instead of 8-bar transitions that consumed the whole incoming track.
+# Re-pinned again when the limiter moved from sample peak to true peak: it now bounds what the
+# converter reconstructs, so every render sits a little lower. Peak-vs-true-peak is asserted
+# separately in tests/unit/test_mix_dsp.py.
+# Re-pinned when the true-peak envelope was aligned to resample_poly's group delay: the first
+# version of the envelope sat ~10 samples to the side of the peaks it was bounding, so the
+# limiter under-read them. The real 12-minute mix measured -0.28 dBTP against a -1.0 ceiling
+# before the fix.
+# Re-pinned after the limiter's measured trim: the gain envelope reshapes the waveform, so the
+# processed signal reconstructs peaks the input never had, and one measured trim closes it.
+GOLDEN_SHA256 = "a7d73e7d7eee35c446b013d7949de6bdaf58e855db53558b533a8b031a2e2fb1"

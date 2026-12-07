@@ -93,6 +93,31 @@ def test_limiter_never_exceeds_the_ceiling() -> None:
     assert result.gain_reduction_db < 0
 
 
+def test_the_limiter_holds_the_true_peak_ceiling_not_the_sample_peak() -> None:
+    """Two tones a few kHz apart reconstruct far above their samples.
+
+    A limiter that watches samples reports -1.00 dBFS and hands the converter +2.9 dBTP to
+    clip. The ceiling has to be measured the way a converter sees it — and the number the
+    limiter reports has to be the same measurement the meter prints.
+    """
+    from djset.mix.dsp import true_peak_db
+
+    t = np.arange(SR * 3) / SR
+    x = (0.7 * np.sin(2 * np.pi * 997 * t) + 0.7 * np.sin(2 * np.pi * 11003 * t)).astype(np.float32)
+    assert true_peak_db(x, SR) > 1.0, "the fixture must actually reconstruct above 0 dBFS"
+
+    result = limit(x, SR, ceiling_db=-1.0)
+    assert true_peak_db(result.audio, SR) <= -1.0 + 0.05
+    # Stereo, with the two channels' inter-sample peaks in different places: an envelope built
+    # from a mono downmix misses both, and this is how a real mix is shaped.
+    st = np.stack([x, np.roll(x, 37)], axis=1).astype(np.float32)
+    stereo = limit(st, SR, ceiling_db=-1.0)
+    assert true_peak_db(stereo.audio, SR) <= -1.0 + 0.05
+    assert result.true_peak_db == pytest.approx(true_peak_db(result.audio, SR), abs=0.02)
+    # Sample peak now sits below the ceiling: the bound is the reconstructed peak, not this.
+    assert np.max(np.abs(result.audio)) <= db_to_gain(-1.0) + 1e-4
+
+
 def test_limiter_leaves_quiet_material_untouched() -> None:
     quiet = (np.sin(2 * np.pi * 220 * np.arange(SR) / SR) * 0.1).astype(np.float32)[:, None]
     result = limit(quiet, SR, ceiling_db=-1.0)
