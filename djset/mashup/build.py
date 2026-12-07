@@ -201,6 +201,19 @@ class Layer:
     lowpass_hz: float | None = None
     gain_db: float = 0.0
     key: str | None = None  # Camelot, as the DB measured it — carried so the plan is auditable
+    # Stereo treatment, applied to the rendered layer before EQ. The ping-pong stereo records
+    # of the late fifties and sixties put whole instruments hard left or hard right, so a
+    # channel split *is* a stem separator and it costs nothing: no model, no artefacts.
+    #   "as-is"  leave it alone (the default; tried and true)
+    #   "mono"   fold to the centre — keeps what both channels share, drops what is panned
+    #   "side"   keep only L-R — the opposite: keeps what is panned, drops the centre
+    #   "swap"   swap the channels
+    #   "width"  scale the side component by `width` (0 = mono, 1 = unchanged, 2 = wider)
+    stereo: str = "as-is"
+    width: float = 1.0
+    # Read one channel of the source as a mono source: 0 = left, 1 = right, None = both.
+    # On a ping-pong record this turns one file into two independent, clean sources.
+    channel: int | None = None
 
     def clock(self) -> Clock:
         return layer_clock(self.beats, self.bpm_hint)
@@ -245,6 +258,49 @@ class MashupSpec:
     fade_in_ms: float = 20.0
     fade_out_ms: float = 500.0
     notes: str = ""
+
+
+def _take_channel(audio: np.ndarray, channel: int | None) -> np.ndarray:
+    """Return one channel of a stereo array as a mono-duplicated stereo array.
+
+    A ping-pong stereo record is two mono records sharing a sleeve: on those, the left channel
+    and the right channel are different instruments, not two views of one. Taking one channel is
+    therefore a real separation, and unlike a separator model it is lossless — the samples that
+    come out are samples that went in.
+    """
+    if channel is None:
+        return audio
+    if audio.ndim != 2 or audio.shape[1] < 2:
+        raise ValueError(f"channel {channel} requested but the source is not stereo")
+    if channel not in (0, 1):
+        raise ValueError(f"channel must be 0 or 1, got {channel!r}")
+    one = audio[:, channel]
+    return np.stack([one, one], axis=1).astype(audio.dtype, copy=False)
+
+
+def _apply_stereo(audio: np.ndarray, mode: str, width: float) -> np.ndarray:
+    """Reshape a stereo layer: fold to mono, keep only the sides, swap, or widen."""
+    if mode == "as-is":
+        return audio
+    if audio.ndim != 2 or audio.shape[1] != 2:
+        raise ValueError(f"stereo mode {mode!r} needs a stereo layer")
+    left = audio[:, 0]
+    right = audio[:, 1]
+    if mode == "mono":
+        mid = (left + right) * 0.5
+        return np.stack([mid, mid], axis=1).astype(audio.dtype, copy=False)
+    if mode == "side":
+        # Polarity-preserving: the side signal as L = +s, R = -s still collapses to silence in
+        # mono, which is the point — it is what was panned, and nothing that was centred.
+        side = (left - right) * 0.5
+        return np.stack([side, -side], axis=1).astype(audio.dtype, copy=False)
+    if mode == "swap":
+        return np.stack([right, left], axis=1).astype(audio.dtype, copy=False)
+    if mode == "width":
+        mid = (left + right) * 0.5
+        side = (left - right) * 0.5 * float(width)
+        return np.stack([mid + side, mid - side], axis=1).astype(audio.dtype, copy=False)
+    raise ValueError(f"unknown stereo mode {mode!r}")
 
 
 def _load(path: str, sr: int) -> np.ndarray:
@@ -589,6 +645,8 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
     sr = spec.sample_rate
     lead_audio = _load(spec.lead.path, sr)
     bed_audio = _load(spec.bed.path, sr)
+    lead_audio = _take_channel(lead_audio, spec.lead.channel)
+    bed_audio = _take_channel(bed_audio, spec.bed.channel)
     lead_clock = spec.lead.clock()
     bed_clock = spec.bed.clock()
 
@@ -666,6 +724,9 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
 
     lead_sig, lead_method = _render_layer(lead_audio, lead_pos, ratio_lead, sr, 0, spec.lead.role)
     bed_sig, bed_method = _render_layer(bed_audio, bed_pos, ratio_bed, sr, 0, spec.bed.role)
+
+    lead_sig = _apply_stereo(lead_sig, spec.lead.stereo, spec.lead.width)
+    bed_sig = _apply_stereo(bed_sig, spec.bed.stereo, spec.bed.width)
 
     if spec.lead.highpass_hz:
         lead_sig = apply_eq(lead_sig, sr, np.ones(len(lead_sig)), "highpass", filter_hz=spec.lead.highpass_hz)
@@ -782,6 +843,9 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
             "camelot": spec.lead.key,
             "stem_lufs": None if lead_lufs is None else round(lead_lufs, 2),
             "stem_mid_lufs_300_4k": None if lead_mid is None else round(lead_mid, 2),
+            "stereo": spec.lead.stereo,
+            "width": spec.lead.width,
+            "channel": spec.lead.channel,
         },
         "bed": {
             "label": spec.bed.label,
@@ -801,6 +865,9 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
             "camelot": spec.bed.key,
             "stem_lufs": None if bed_lufs is None else round(bed_lufs, 2),
             "stem_mid_lufs_300_4k": None if bed_mid is None else round(bed_mid, 2),
+            "stereo": spec.bed.stereo,
+            "width": spec.bed.width,
+            "channel": spec.bed.channel,
         },
         "limiter_gain_reduction_db": round(limited.gain_reduction_db, 2),
         "target_lufs": spec.target_lufs,
