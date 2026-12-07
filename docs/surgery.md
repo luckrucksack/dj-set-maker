@@ -575,38 +575,59 @@ unwanted = `vocals`, 30 s, 44.1 kHz stereo — so the only variable is the metho
 | ladder, `wiener` rung only | −16.37 dB (−1.51) | −23.13 dB | −0.20 dB | −0.01 dB | −0.09 dB | 2.5 s |
 | ladder, all rungs | −17.97 dB (−3.11) | **−25.30 dB** | −0.42 dB | −0.16 dB | −3.46 dB | 11.1 s |
 
-**Bleed is a tie** between the de-box and the full ladder. Everything that separates them is on
-the harm side.
+**Bleed is a tie only inside the band the de-box is allowed to touch.** Measured full-band, the
+de-box removes 0.22 dB and surgery's `wiener` rung removes 1.10 dB — five times as much, for the
+same 0.01 dB of change in the frames where nobody is singing:
+
+| configuration | 300–5k | 20–300 Hz | 5–16 kHz | full band |
+|---|---|---|---|---|
+| pass-1 stems | −14.86 | −12.62 | −13.24 | −12.94 |
+| de-box | −17.86 (−3.00) | −12.62 (**0.00**) | −13.25 (**−0.01**) | −13.16 (−0.22) |
+| ladder, `wiener` rung only | −16.37 (−1.51) | −13.67 (−1.05) | −14.07 (−0.83) | −14.04 (−1.10) |
+| ladder, all rungs | −17.97 (−3.11) | −13.67 (−1.05) | −15.98 (−2.74) | −14.16 (−1.22) |
+
+The de-box leaves the vocal's fundamental and its sibilance exactly where they were — the two
+places a ghost is most audible. The fundamental is the pitch that can still be hummed along to;
+the sibilance is the hiss. Its 3.00 dB "win" was measured inside the only band it was permitted
+to work in, which is not a comparison, it is a tautology. Removing the ghost *everywhere* is the
+requirement; removing it in one band and reporting that band is how a limitation reads as a
+strength.
 
 ### The harm metric has to be split by vocal activity
 
 A broadband per-band delta cannot tell ghost removal from damage here: a rap vocal's fundamental
 sits at 100–300 Hz, so taking the ghost out of that range reads exactly like cutting the bed's
-bass. The de-box is band-limited to 300 Hz–5 kHz and therefore *cannot* show a loss there — its
-flat out-of-band profile is a consequence of its band limit, not evidence of selectivity.
+bass. That is the same confound as above, seen from the other side, and it is why the measurement
+splits frames by vocal energy — top quartile (singing), bottom quartile (silent). Silent frames
+have no ghost to remove, so any change there is the method touching the bed itself. That is the
+number that decides the trade:
 
-So the measurement splits frames by vocal energy: top quartile (singing) and bottom quartile
-(silent). Silent frames have no ghost to remove, so any change there is the method touching the
-bed itself. That is the number that decides it, and it is why the ladder's escalation is the part
-that costs:
+* **de-box**: 0.22 dB of ghost removed for 0.01 dB of silent-frame change.
+* **`wiener` rung alone**: 1.10 dB removed for 0.01 dB of silent-frame change — the same damage
+  for five times the removal.
+* **all rungs**: 1.22 dB removed for 0.16 dB of silent-frame change and one band at −3.46 dB. The
+  escalation from `wiener` to `bin`/`iter` buys 0.12 dB of ghost for 0.15 dB of damage to
+  material nobody was singing over. On a bed that is a bad trade; it is only worth it when the
+  wanted stem has to be *gone*, not cleaned.
 
-* **de-box** takes 3.00 dB of bleed for 0.01 dB of silent-frame change.
-* **ladder** takes 3.11 dB of bleed for 0.16 dB of silent-frame change, and one band at −3.46 dB.
-* The `wiener` rung alone takes half the bleed of either for the same 0.01 dB — it is the same
-  method as the de-box with a wider band and different smoothing, and it is *worse* on this
-  material than the band-limited fit.
+### The decision
 
-### Standing configuration
+**`subtract_ghost` is deleted.** Two implementations of one idea do not ship, and the surviving
+one is the ladder: it removes more, it removes it everywhere, it carries a silent-reference
+guard, and it reports what it did against a cumulative harm budget rather than a per-step one.
+`djset/mashup/debox.py` keeps `band_bleed` (the measurement), the band carves, and
+`stereo_correlation` — the things surgery does not do.
 
-* **Bed cleanup** (a bed that has to sit under a lead): the band-limited de-box, or the ladder's
-  `wiener` rung alone. Do not take the `bin`/`iter` escalation on a bed — it buys 1.6 dB of bleed
-  and 2.2 dB of margin for a measurable dulling of material nobody was singing over.
+* **Bed cleanup** (a bed that has to sit under a lead): the `wiener` rung alone. Do not take the
+  `bin`/`iter` escalation on a bed.
 * **A stem that has to be gone** (the wanted is silence, not music): the full ladder. There the
   escalation's harm is the point.
 
-That is the ladder's own rule applied to the ladder: a rung that costs wanted material is
-abandoned *for that configuration*, and recorded with the numbers that justified it — not banned
-as a method.
+The de-box's design notes were not wrong about everything: band-limiting the *measurement* to the
+vocal range is still right, and `band_bleed` still does exactly that. What was wrong was
+band-limiting the *removal* and then reporting the number from inside the band. A rung that costs
+wanted material is abandoned for that configuration and recorded with the numbers that justified
+it — not banned as a method, and not kept alive as a second engine.
 
 ### Two bugs this A/B found
 
@@ -625,3 +646,10 @@ as a method.
    the signal there is no ghost to subtract, so the estimate is zero and the bed is left alone.
    Re-rendering the four loop slots after the fix reproduces them byte-identically: the cuts came
    from the interior, which was never wrong.
+
+### What this means for the round-7 beds
+
+`bed-rap-gthang-deboxed.wav` and `bed-muppets-rainbow-deboxed.wav` were produced by
+`subtract_ghost` before it was deleted, and slots 35–38 were rendered from them. They stay as
+shipped artifacts — a slot number may never come to mean a different pairing — and the round-7
+driver now refuses to overwrite either bed. Future beds go through `run(..., ladder=wiener_only)`.

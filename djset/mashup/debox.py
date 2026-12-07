@@ -1,39 +1,33 @@
-"""De-boxing: remove what the first separation pass left behind, and nothing else.
+"""De-boxing measurements, and the band carves -- the subtraction itself now lives in surgery.
 
 "Boxy" is what a bed sounds like when it is carrying the ghost of a vocal that was supposed to
 be gone. The stem model removes most of the voice but leaves a filtered copy of it in the
 instrumental -- measured across our corpus at a median -16.9 dB re the instrumental's vocal
-band, against a -29.5 dB chance floor, so on a typical record about 14 % of the bed's vocal
-band is the removed voice coming back (docs/separation-refinement.md §2).
+band, against a -29.5 dB chance floor (docs/separation-refinement.md 2).
 
-That is a linear prediction problem, not a modelling problem: the thing to remove is a filtered
-copy of a stem we already hold. So the method here is classical adaptive noise cancelling
-(Widrow) / the Wiener post-filter in speech enhancement, with the vocal stem as the reference
-channel rather than an estimate:
+This module used to remove that ghost itself (`subtract_ghost`, a band-limited Wiener
+subtraction). It no longer does. A/B'd against `djset.surgery` on the G Thang bed, the
+band-limited fit removed 3.00 dB inside 300 Hz-5 kHz and **nothing at all outside it** -- the
+vocal's fundamental and its sibilance stayed in the bed, and the metric that made it look better
+was measured in the only band it was allowed to touch. Surgery's wiener rung removes 1.10 dB
+across the full band for the same 0.01 dB of damage to the bed where nobody is singing, and it
+carries a silent-reference guard this path never had. Two implementations of one idea do not
+ship, so the weaker one is gone; the numbers are in docs/surgery.md 7.
 
-    H(f) = P_yx(f) / (P_xx(f) + lam)        ghost = H * vocal        bed -= strength * ghost
+What stays here is what surgery does not do:
 
-Four decisions, each of them a place where the obvious version is worse:
+**`band_bleed`** -- the measurement that decides whether a bed is clean. It fits the bed against
+the vocal stem and reports the result against a chance floor built from a phase-randomised
+surrogate, because two dense mixes correlate by accident and a reduction without a floor is not
+evidence. That floor is also why these numbers need a reference: a stem whose vocal sits below
+-30 dBFS has nothing to fit (`djset.surgery.bleed.MIN_REFERENCE_DB`), and a figure computed
+against it is an artifact of fitting silence.
 
-**Band-limit the fit to 300-5000 Hz.** Fitting broadband reports far bigger numbers and they are
-not the voice: W8's first cut measured 87 % of the "bleed" sitting in 40-80 Hz, which is the
-rhythm section appearing in both stems. That is a different artefact with a different fix. Only
-the vocal band makes the number mean "the voice is still there".
+**`band_db`, `overlap_carve`, `apply_carve`** -- the band carves, which attenuate or remove a
+frequency range in a bed on purpose, for the arrangements where an instrument has to get out of
+the way rather than a ghost be subtracted.
 
-**Cap the subtraction per bin.** Spectral subtraction's failure mode is musical noise -- isolated
-tones where an over-confident estimate took too much (Berouti 1979). Capping the ghost at a
-fraction of the bed's own magnitude keeps the gain bounded by the estimate, so there is nothing
-to sing.
-
-**Leave every bin outside the band bit-identical.** The no-harm rule for a bed is not "sounds
-fine", it is "the groove bands did not move". Everything below 300 Hz and above 5 kHz passes
-through untouched, so a bass line and a hi-hat are provably unaffected rather than
-plausibly unaffected.
-
-**Report selectivity, not just the reduction.** A suppressor that removed energy uniformly would
-score a large reduction and wreck the record. Selectivity is the share of removed energy that
-falls in frames where the vocal is actually active -- high selectivity is the evidence that the
-removal followed the voice.
+**`stereo_correlation`** -- how much of a bed's width is real, used to label ping-pong records.
 """
 
 from __future__ import annotations
@@ -50,8 +44,9 @@ __all__ = [
     "BAND_LO",
     "BAND_HI",
     "Bleed",
+    "SilentReferenceError",
+    "REFERENCE_FLOOR_DB",
     "band_bleed",
-    "subtract_ghost",
     "band_db",
     "overlap_carve",
     "apply_carve",
@@ -61,6 +56,15 @@ __all__ = [
 
 BAND_LO = 300.0
 BAND_HI = 5000.0
+# Same floor as djset.surgery.bleed.MIN_REFERENCE_DB: below this the vocal stem is too quiet to
+# be a reference at all, and a fit against it measures noise.
+REFERENCE_FLOOR_DB = -30.0
+
+
+class SilentReferenceError(ValueError):
+    """Raised instead of returning a bleed figure fitted against a silent reference."""
+
+
 # Octave centres inside the overlap band. Carving is decided per band, because "the bed is
 # 4 dB louder than the lead" says nothing about which part of the spectrum is fighting.
 OCTAVE_CENTRES = (315.0, 630.0, 1250.0, 2500.0, 5000.0)
@@ -92,29 +96,6 @@ def _frames(x: np.ndarray, nfft: int, hop: int) -> np.ndarray:
     n = 1 + (len(x) - nfft) // hop
     idx = np.arange(nfft)[None, :] + hop * np.arange(n)[:, None]
     return np.fft.rfft(x[idx] * _window(nfft), axis=1)
-
-
-def _overlap_add(spec: np.ndarray, nfft: int, hop: int, length: int) -> np.ndarray:
-    """Inverse of `_frames`, normalised by the actual window overlap so nothing is scaled.
-
-    The normaliser is floored *relative to its own peak*, not at an absolute epsilon. A Hann
-    window goes to zero at the frame edges, so the first and last few samples of a file have an
-    overlap sum around 1e-12; dividing a modified spectrum's residual by that amplified it to
-    2328x full scale in seven bursts of up to 24 samples, all at the file boundaries. The audio
-    either side was correct, so clipping hid it and the renders survived -- but the ghost
-    estimate there is 1/w^2 of nothing. Where the window cannot see the signal there is no ghost
-    to subtract, so the honest answer is zero and the caller leaves the bed alone.
-    """
-    frames = np.fft.irfft(spec, nfft, axis=1) * _window(nfft)
-    out = np.zeros(length + nfft, dtype=np.float64)
-    norm = np.zeros(length + nfft, dtype=np.float64)
-    w2 = _window(nfft) ** 2
-    for i in range(len(frames)):
-        s = i * hop
-        out[s : s + nfft] += frames[i]
-        norm[s : s + nfft] += w2
-    norm = np.maximum(norm, max(1e-3 * float(norm.max()), 1e-12))
-    return (out / norm)[:length]
 
 
 def _band_mask(freqs: np.ndarray, lo: float, hi: float) -> np.ndarray:
@@ -190,18 +171,36 @@ def band_bleed(
     nfft: int = 2048,
     hop: int | None = None,
     smooth: int = 41,
+    floor_db: float = REFERENCE_FLOOR_DB,
 ) -> Bleed:
     """How much of `bed` is a filtered copy of `vocal`, band-limited to the vocal range.
 
-    `chance_db` is the same measurement against a vocal rolled by half the bed's length -- a
-    vocal that still has the right spectrum and level but cannot be this bed's ghost. Without
-    that floor the number is uninterpretable: two dense mixes correlate by accident.
+    `chance_db` is the same measurement against a phase-randomised vocal -- a vocal that still
+    has the right spectrum and level but cannot be this bed's ghost. Without that floor the
+    number is uninterpretable: two dense mixes correlate by accident.
+
+    Raises :class:`SilentReferenceError` when the reference is too quiet to fit. A vocal stem
+    that is silent -- an instrumental opening, a track with no singing at all -- has no ghost to
+    find, and the fit then reports whatever the noise happens to be: measured at -8 to -16 dB
+    on stems whose reference sat below the floor, against a true range of -25.6 to -11.4 dB.
+    Those are the worst numbers in the corpus and the least real, which is exactly the wrong way
+    round. The floor is the same one surgery uses (`MIN_REFERENCE_DB`); the guard lives here so
+    a silent-reference figure cannot be produced at all, rather than being produced and then
+    marked invalid.
     """
     hop = hop or nfft // 2
     x = np.asarray(bed, dtype=np.float64)
     v = np.asarray(vocal, dtype=np.float64)
     n = min(len(x), len(v))
     x, v = x[:n], v[:n]
+    ref_db = 20.0 * math.log10(
+        (math.sqrt(float(np.mean(v**2))) + 1e-30) / (math.sqrt(float(np.mean(x**2))) + 1e-30)
+    )
+    if ref_db < floor_db:
+        raise SilentReferenceError(
+            f"reference sits {ref_db:.1f} dB below the bed (floor {floor_db:.0f} dB): "
+            "there is no ghost to fit, so any bleed number here would be an artifact of silence"
+        )
     freqs = np.fft.rfftfreq(nfft, 1.0 / sr)
     mask = _band_mask(freqs, lo, hi)
 
@@ -238,68 +237,6 @@ def band_bleed(
     sel_lift = max(0.0, (sel / share_active) - 1.0) if share_active > 0.0 else 0.0
     return Bleed(bleed_db=bleed, chance_db=chance, margin_db=bleed - chance,
                  selectivity=sel_lift, band=(lo, hi))
-
-
-def subtract_ghost(
-    bed: np.ndarray,
-    vocal: np.ndarray,
-    sr: int,
-    *,
-    strength: float = 1.0,
-    cap: float = 0.8,
-    lo: float = BAND_LO,
-    hi: float = BAND_HI,
-    nfft: int = 2048,
-    hop: int | None = None,
-    smooth: int = 41,
-) -> tuple[np.ndarray, dict]:
-    """Remove the bed's ghost of `vocal`. Returns (bed_without_ghost, report).
-
-    `strength` scales the estimate (1.0 = the fitted Wiener gain, lower is gentler);
-    `cap` bounds the removed magnitude at that fraction of the bed's own, per bin per frame,
-    which is what keeps this from turning into spectral subtraction with its musical noise.
-    """
-    hop = hop or nfft // 2
-    x = np.asarray(bed, dtype=np.float64)
-    v = np.asarray(vocal, dtype=np.float64)
-    n = min(len(x), len(v))
-    x, v = x[:n], v[:n]
-    freqs = np.fft.rfftfreq(nfft, 1.0 / sr)
-    mask = _band_mask(freqs, lo, hi)
-
-    X = _frames(x, nfft, hop)
-    V = _frames(v, nfft, hop)
-    h = _fit_gain(X, V, mask, smooth)
-    g = h * V
-
-    # Bound the removal by the bed's own magnitude: never take more than `cap` of a bin.
-    mag_g = np.abs(g)
-    limit = cap * np.abs(X)
-    scale = np.ones_like(mag_g)
-    over = mag_g > limit
-    np.divide(limit, mag_g, out=scale, where=over)
-    g = g * scale * strength
-
-    ghost = _overlap_add(g, nfft, hop, n)
-    out = x - ghost
-
-    before = band_bleed(x, v, sr, lo=lo, hi=hi, nfft=nfft, hop=hop, smooth=smooth)
-    after = band_bleed(out, v, sr, lo=lo, hi=hi, nfft=nfft, hop=hop, smooth=smooth)
-    report = {
-        "band": [lo, hi],
-        "bleed_before_db": round(before.bleed_db, 2),
-        "bleed_after_db": round(after.bleed_db, 2),
-        "removed_db": round(before.bleed_db - after.bleed_db, 2),
-        "chance_db": round(before.chance_db, 2),
-        "margin_before_db": round(before.margin_db, 2),
-        "margin_after_db": round(after.margin_db, 2),
-        "selectivity_lift": round(before.selectivity, 3),
-        "strength": strength,
-        "cap": cap,
-        "smooth_frames": smooth,
-        "capped_share": round(float(over.mean()) if over.size else 0.0, 4),
-    }
-    return out, report
 
 
 # ------------------------------------------------------------------ the overlap band
