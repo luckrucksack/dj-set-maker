@@ -235,14 +235,14 @@ work once the attribute schema is right.
 ## Build status — Phase 1 is built, measured, and honest about what it cannot prove
 
 **State as of 2026-12-07.** Phase 1 (the headless analysis core) is implemented and committed
-(`3d9fdaf`, 77 files, zero audio, zero weights). Everything below was executed on this machine, not
+(`3d9fdaf` and `dc15a45`, 78 files, zero audio, zero weights). Everything below was executed on this machine, not
 asserted.
 
 **What runs, with the numbers it actually produced:**
 
 | Check | Result | Truth source |
 |---|---|---|
-| Test suite | **51 passed, 1 skipped**, exit 0, 39 s | `pytest tests -q`, and again via `uv run --with pytest pytest` |
+| Test suite | **53 passed, 1 skipped**, exit 0, 39 s | `pytest tests -q`, and again via `uv run --with pytest pytest` |
 | Key detection | **3/3 exact**, Camelot 3/3 exact | synthesised progressions with key known by construction |
 | Chord detection | **exact sequence recovered** — `A:min F:maj C:maj G:maj` at 2.000 s spacing | same |
 | Tempo | **6/6 within 2 %**; 120 BPM exact on one, 130.43 vs 128 and 125 vs 124 on others | click trains at 128/90/174 + progressions |
@@ -394,7 +394,7 @@ fetch-at-runtime treatment — which means the licence posture is far less const
 Rationale, licences and measured accuracy for each are in **`engines.md` §1–§3**. The three
 decisions that changed from the earlier draft:
 
-- **S-KEY replaces `keyfinder-cli` as the default, but NOT because its weights are MIT.** Corrected
+- **S-KEY is the accuracy tier, not the default, and NOT because its weights are MIT.** Corrected
   2026-12-07 by reading the repo instead of a report: `deezer/skey`'s README states *"The MIT license
   does not apply to the model weights in skey.pt. You may use the model weights only for
   non-commercial research purposes."* The code is MIT and the checkpoint does sit at
@@ -693,8 +693,11 @@ matter of taste rather than a library call.
 
 ## What not to build
 
-- **No analyzer from scratch.** S-KEY + beat_this + lv-chordia + librosa + pyloudnorm covers every
-  attribute, all permissive. Writing a key detector is a year of work to land below S-KEY.
+- **No analyzer from scratch.** beat_this + lv-chordia + librosa + pyloudnorm covers beats, downbeats,
+  chords, loudness, spectral and rhythmic features, and all of them are MIT or ISC *including weights*.
+  Key is the one attribute where the best models have non-commercial weights, so it is covered by a
+  permissive chord-derived detector by default and by S-KEY only as an opt-in fetch. Writing a key
+  detector from scratch is a year of work to land below S-KEY.
 - **No reverse-engineering MIK's algorithms.** They're closed; the open replacements are within a
   couple of points and licensed. Copy the *workflow*, not the math.
 - **No DJ player from scratch.** Mixxx (GPL-2.0) exists and reads our exports. The two-deck view is
