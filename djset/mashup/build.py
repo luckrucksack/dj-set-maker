@@ -259,6 +259,23 @@ class MashupSpec:
     fade_out_ms: float = 500.0
     notes: str = ""
 
+    def __post_init__(self) -> None:
+        """Reject a ratio the renderer cannot honour, and store it in lowest terms.
+
+        A ratio of 0:3 or -2:3 would divide by zero or invert the tempo, and both would fail
+        somewhere deep in the render rather than at the line that asked for it. 2:4 is the
+        same musical ratio as 1:2, so it is reduced rather than refused — but stored reduced,
+        so two specs that mean the same thing compare equal in a plan.
+        """
+        a, b = self.bed_ratio
+        if not isinstance(a, int) or not isinstance(b, int):
+            raise ValueError(f"bed_ratio must be two integers, got {self.bed_ratio!r}")
+        if a <= 0 or b <= 0:
+            raise ValueError(f"bed_ratio terms must be positive, got {self.bed_ratio!r}")
+        g = math.gcd(a, b)
+        if g != 1:
+            self.bed_ratio = (a // g, b // g)
+
 
 def _take_channel(audio: np.ndarray, channel: int | None) -> np.ndarray:
     """Return one channel of a stereo array as a mono-duplicated stereo array.
@@ -857,6 +874,21 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
             "cents": round(1200 * math.log2(ratio_bed), 2),
             "beat_ratio": f"{spec.bed_ratio[0]}:{spec.bed_ratio[1]}",
             "target_bpm": round(bed_bpm_target, 3),
+            # What a ratio render is actually claiming, measured rather than assumed: how many
+            # bed beats fit in one master bar, how long one full coincidence of the two grids
+            # lasts, and how far the two *native* tempos sit from the ratio asked for. At 1:1
+            # the last number is just the tempo difference in cents, so it reads the same way
+            # every existing plan does.
+            "bed_beats_per_master_bar": round(4.0 * spec.bed_ratio[0] / spec.bed_ratio[1], 4),
+            "lattice_coincidence_s": round(spec.bed_ratio[1] * 60.0 / master_bpm, 3),
+            "native_ratio_cents": round(
+                1200.0
+                * math.log2(
+                    (lead_clock.bpm * spec.bed_ratio[0])
+                    / (bed_clock.bpm * spec.bed_ratio[1])
+                ),
+                2,
+            ),
             "method": bed_method,
             "start_beat": round(bed_start, 3),
             "start_s": round(bed_clock.time_at_beat(bed_start), 3),

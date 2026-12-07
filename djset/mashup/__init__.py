@@ -1,5 +1,6 @@
 """Mashup building: two stems at once, one clock, one render path."""
 
+from djset.mashup.ratio_plan import RatioPlan, plan_ratio
 from djset.mashup.build import (
     Clock,
     Layer,
@@ -24,4 +25,6 @@ __all__ = [
     "layer_clock",
     "robust_clock",
     "stored_clock",
+    "RatioPlan",
+    "plan_ratio",
 ]

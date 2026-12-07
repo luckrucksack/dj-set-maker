@@ -219,6 +219,34 @@ def _build_parser() -> _DjsetArgumentParser:
     mix_export.add_argument("--title", default=None, help="Mix title for the cue sheet and filenames")
     mix_export.set_defaults(command_name="mix export")
 
+    taste_parser = root_sub.add_parser(
+        "taste", help="What he keeps, and what it teaches about the ranker"
+    )
+    taste_sub = taste_parser.add_subparsers(dest="subcommand", required=True)
+    for kind, blurb in (
+        ("shown", "Record that a pairing was put in front of him"),
+        ("keep", "Record that he kept this pairing"),
+        ("reject", "Record that he turned this pairing down"),
+    ):
+        sub = taste_sub.add_parser(kind, parents=[common], help=blurb)
+        sub.add_argument("lead", metavar="LEAD", help="Lead recording id")
+        sub.add_argument("bed", metavar="BED", help="Bed recording id")
+        if kind == "shown":
+            sub.add_argument("--render", default="", help="Path to the rendered audio")
+        else:
+            sub.add_argument("--why", default="", help="His reason, verbatim")
+        sub.set_defaults(command_name=f"taste {kind}")
+
+    taste_report = taste_sub.add_parser(
+        "report", parents=[common], help="Which heuristics actually predict his taste"
+    )
+    taste_report.add_argument(
+        "--implicit-before", default=None, metavar="DATE",
+        help="Also treat pairings shown before this ISO date and never kept as rejections",
+    )
+    taste_report.add_argument("--verbose", action="store_true", help="Show the raw values")
+    taste_report.set_defaults(command_name="taste report")
+
     return parser
 
 
@@ -1005,6 +1033,58 @@ def _cmd_mix_show(args: argparse.Namespace, cfg: Config):
         conn.close()
 
 
+def _cmd_taste(args: argparse.Namespace, cfg: Config):
+    """Record a verdict, or report on what the verdicts so far can and cannot support."""
+    from djset.core.labels import pair_label
+    from djset.taste import ledger
+    from djset.taste import report as taste_report
+
+    if args.command_name != "taste report":
+        kind = args.command_name.split()[1]
+        event = ledger.append(
+            kind=kind,
+            lead=args.lead,
+            bed=args.bed,
+            why=getattr(args, "why", ""),
+            render=getattr(args, "render", ""),
+        )
+        human = [f"recorded {event.kind}: {pair_label(event.lead, event.bed)}"]
+        if event.why:
+            human.append(f'  his words: "{event.why}"')
+        human.append(f"  ledger: {ledger.default_path()}")
+        return 0, _SCHEMA_VERSION, event.to_json(), [], [], human
+
+    conn, schema_version = _open_existing_db(cfg)
+    try:
+        state = ledger.replay()
+        rep = taste_report.build(conn, state, implicit_before=args.implicit_before)
+        text = taste_report.render(rep, verbose=args.verbose)
+        validation = rep.validation
+        payload = {
+            "n_keep": len(state.keeps()),
+            "n_reject": len(state.rejects()),
+            "n_shown_unjudged": len(state.shown_unjudged()),
+            "note": rep.note,
+            "power_floor": validation.floor if validation else None,
+            "underpowered": validation.underpowered if validation else None,
+            "features": [
+                {
+                    "name": r.name, "auc": round(r.auc, 4), "p_raw": r.p_raw,
+                    "p_adjusted": r.p_adjusted, "direction": r.direction,
+                    "significant": r.significant,
+                }
+                for r in (validation.results if validation else [])
+            ],
+            "keepers": [
+                {"lead": a, "bed": b, "why": state.rows[(a, b)]["why"]}
+                for a, b in state.keeps()
+            ],
+        }
+        return 0, schema_version, payload, [], [], text.splitlines()
+    finally:
+        conn.close()
+
+
 def _dispatch(
     args: argparse.Namespace, cfg: Config
 ) -> tuple[int, int, Any, list[dict], list[dict], list[str]]:
@@ -1035,6 +1115,8 @@ def _dispatch(
         return _cmd_mix_export(args, cfg)
     if cmd == "mix show":
         return _cmd_mix_show(args, cfg)
+    if cmd.startswith("taste "):
+        return _cmd_taste(args, cfg)
     raise UsageError(f"Unknown command: {cmd}")
 
 
