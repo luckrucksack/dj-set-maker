@@ -62,6 +62,38 @@ class AnalysisContext:
                 track_id=self.track.track_id,
             )
 
+    def _decode_ffmpeg(self, sr: int, cause: Exception | None = None) -> np.ndarray:
+        """Decode any ffmpeg-readable container to mono float32 at `sr`.
+
+        Used when libsndfile and audioread both fail, which is the normal case for AAC/.m4a.
+        """
+        import os
+        import shutil
+        import subprocess
+
+        import numpy as np
+
+        exe = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+        if not os.path.exists(exe):
+            raise DecodeError(
+                f"Failed to decode {self.audio_path}: libsndfile and audioread both failed "
+                f"and no ffmpeg binary was found",
+                track_id=self.track.track_id,
+            ) from cause
+        proc = subprocess.run(
+            [exe, "-v", "error", "-nostdin", "-i", str(self.audio_path),
+             "-ac", "1", "-ar", str(sr), "-f", "f32le", "-"],
+            capture_output=True,
+            check=False,
+        )
+        if proc.returncode != 0 or not proc.stdout:
+            detail = proc.stderr.decode("utf-8", "replace").strip()[:200]
+            raise DecodeError(
+                f"ffmpeg could not decode {self.audio_path}: {detail}",
+                track_id=self.track.track_id,
+            ) from cause
+        return np.frombuffer(proc.stdout, dtype="<f4").astype(np.float32)
+
     def load(self, sr: int = 22050, mono: bool = True) -> tuple[np.ndarray, int]:
         """Decode, optionally downmix/resample, cache, and return float32 audio in [-1, 1]."""
         cache_key = (sr, mono)
@@ -98,10 +130,11 @@ class AnalysisContext:
             except AudioTooLong:
                 raise
             except Exception as ar_exc:
-                raise DecodeError(
-                    f"Failed to decode {self.audio_path}: {ar_exc}",
-                    track_id=self.track.track_id,
-                ) from sf_exc
+                # Last resort: shell out to ffmpeg. libsndfile cannot read AAC/m4a, and
+                # audioread is optional; ffmpeg is the one decoder present on every target.
+                y = self._decode_ffmpeg(sr, cause=ar_exc)
+                file_sr = sr
+                data = y.reshape(-1, 1)
         except AudioTooLong:
             raise
         except Exception as exc:

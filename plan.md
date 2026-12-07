@@ -232,6 +232,55 @@ work once the attribute schema is right.
 
 ---
 
+## Build status — Phase 1 is built, measured, and honest about what it cannot prove
+
+**State as of 2026-12-07.** Phase 1 (the headless analysis core) is implemented and committed
+(`3d9fdaf`, 77 files, zero audio, zero weights). Everything below was executed on this machine, not
+asserted.
+
+**What runs, with the numbers it actually produced:**
+
+| Check | Result | Truth source |
+|---|---|---|
+| Test suite | **51 passed, 1 skipped**, exit 0, 39 s | `pytest tests -q`, and again via `uv run --with pytest pytest` |
+| Key detection | **3/3 exact**, Camelot 3/3 exact | synthesised progressions with key known by construction |
+| Chord detection | **exact sequence recovered** — `A:min F:maj C:maj G:maj` at 2.000 s spacing | same |
+| Tempo | **6/6 within 2 %**; 120 BPM exact on one, 130.43 vs 128 and 125 vs 124 on others | click trains at 128/90/174 + progressions |
+| Cues | 100 % land within 0.25 s of a downbeat | beat grid |
+| Licence gate | fetch without `--accept-licence` exits 1 and prints the clause; no weights in the repo | `models/` gitignored, empty |
+
+**The one thing that is BLOCKED, and why:** the §10.3 sign-off needs a *labelled corpus of real
+tracks*. There is none on this machine — Chris streams YouTube Music and has ~18 GB free. So the
+harness is built, the manifest is populated with seven **synthesised** fixtures whose truth we
+constructed, and the acceptance test is gated behind `DJSET_BENCH=1`. **No accuracy figure for real
+music exists yet and none is claimed.** A synthesised fixture proves the plumbing and the direction of
+the measurement; it does not prove that this stack agrees with Mixed In Key on actual records.
+
+**Four deliberate deviations from `SPEC-phase1.md`, each recorded because the alternative was worse:**
+
+1. **Tempo has two tiers, not one.** `beat_this` (MIT, weights included) is tier 1; `librosa.beat`
+   is tier 2 with an explicitly lower confidence and an `assumed_meter: true` flag in the beat grid.
+   The spec assumed torch might not fit. It fits — 615 MB, installed in 14.6 s, MPS available — but
+   the fallback stays, because a DJ library contains material `beat_this` will choke on and the
+   pipeline must degrade rather than fail.
+2. **Key refuses silent audio.** A near-silent file now raises `decode-error` instead of returning a
+   key. Before the fix the pipeline confidently reported "C# minor" for two seconds of silence, which
+   is exactly the class of fabricated measurement this project forbids.
+3. **Key scoring accepts a major chord on degree 7 in minor keys.** The spec's table only allowed a
+   minor chord there, which made `Am–D–E–Am` ambiguous between A minor and A major. The raised
+   leading tone is the normal harmonic-minor cadence, so the table was wrong, not the music.
+4. **Energy is two-phase.** It is a library-relative score, so it cannot be computed per track. The
+   analyzer writes the five measured features; `finalize()` computes library statistics and writes
+   the 1–10 score only once ≥10 tracks carry features. With fewer, energy is *absent*, not defaulted.
+
+**One gap found and closed during the build:** `.m4a` (AAC) is in the accepted extension list but
+libsndfile cannot decode it, so those files originally landed in `decode-error` — a listed format that
+did not work. Fixed by adding an ffmpeg-subprocess decode tier behind libsndfile and audioread, with a
+regression test that fails if the tier is ever removed. A file that no decoder can open still raises
+`decode-error` rather than returning silence.
+
+---
+
 ## Phase 1 — Engine skeleton and store
 
 Nothing clever. The shape has to be right because everything hangs off it, and **two products now
