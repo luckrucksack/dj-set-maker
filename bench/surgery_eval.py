@@ -209,15 +209,47 @@ def print_case(row: dict[str, object]) -> None:
     )
 
 
-def _json_default(o: object) -> object:
-    """numpy scalars are not JSON-serialisable; convert rather than drop the report."""
+def _plain(o: object) -> object:
+    """Recursively coerce numpy scalars and arrays to JSON-native types.
+
+    A bench run is minutes of compute, and this has now lost a whole table twice to a
+    single un-serialisable scalar — the second time *after* a `default=` hook had been
+    added, because one value slipped past the three isinstance checks. So the coercion is
+    now structural rather than a hook: walk the payload and convert every leaf. Anything
+    with `.item()` is a scalar by numpy's own definition; arrays become lists; numpy bools
+    become bools (note `type(np.True_).__name__ == 'bool'`, which is why the earlier
+    `default=` hook reported "Object of type bool is not JSON serializable" while looking
+    like a plain bool). Unknown objects still raise, with their type, rather than being
+    stringified into a report that would then be quietly wrong.
+    """
+    if o is None or isinstance(o, (bool, int, float, str)):
+        return o
     if isinstance(o, np.bool_):
         return bool(o)
     if isinstance(o, np.integer):
         return int(o)
     if isinstance(o, np.floating):
         return float(o)
+    if isinstance(o, np.ndarray):
+        if o.ndim == 0:
+            # `.tolist()` on a 0-d array returns a bare scalar, not a list.
+            return _plain(o.item())
+        return [_plain(x) for x in o.tolist()]
+    if isinstance(o, dict):
+        return {str(k): _plain(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_plain(x) for x in o]
+    item = getattr(o, "item", None)
+    if callable(item):
+        return _plain(item())
     raise TypeError(f"not JSON serialisable: {type(o).__name__}")
+
+
+def _write_json(path: Path, payload: object) -> None:
+    """Write a report, or raise before touching the file. Never a half-written table."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(_plain(payload), indent=2)
+    path.write_text(text)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -260,10 +292,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"wanted level: worst {min(level):+.2f} dB over {len(level)} cases")
 
     if args.json:
-        args.json.parent.mkdir(parents=True, exist_ok=True)
-        args.json.write_text(
-            json.dumps(
-                [
+        _write_json(
+            args.json,
+            [
                     {k: v for k, v in r.items() if k != "rungs"}
                     | {
                         "rungs": [
@@ -283,10 +314,7 @@ def main(argv: list[str] | None = None) -> int:
                         ]
                     }
                     for r in rows
-                ],
-                indent=2,
-                default=_json_default,
-            )
+            ],
         )
         print(f"wrote {args.json}")
     return 0

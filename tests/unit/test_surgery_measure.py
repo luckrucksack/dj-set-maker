@@ -152,3 +152,41 @@ def test_harm_budget_thresholds_are_dials() -> None:
     loose = HarmBudget(max_total_loss_db=20.0)
     assert strict.violations(gutted, x, unwanted)
     assert not any("total level" in p for p in loose.violations(gutted, x, unwanted))
+
+
+def test_removal_depth_is_per_operation_not_cumulative() -> None:
+    """Removal depth guards the cut being made now, not the sum of every cut.
+
+    Measured on the mechanism bench: reading removal against the original rejected a
+    multi-rung path that took 18 dB of bleed for 0.07 dB of level — the exact trade the
+    ladder exists to make — and six cases lost up to 7.5 dB of suppression for 0.01 dB of
+    damage relief before the two clocks were separated.
+    """
+    original = _musiclike(20000, seed=20)
+    unwanted = _musiclike(20000, seed=21)
+    # The contaminant must *dominate* the bands it is removed from, or removing it barely
+    # moves them: at equal power the band is only ~38 % unwanted, so dropping the unwanted
+    # part changes the band by ~2 dB and the depth guard has nothing to catch.
+    contaminated = 0.05 * original + 1.00 * unwanted
+    nearly_clean = 0.05 * original + 0.06 * unwanted  # an earlier rung already took ~24 dB
+    step = 0.05 * original + 0.05 * unwanted  # this rung takes ~1.6 dB more
+    budget = HarmBudget()
+
+    cumulative = budget.violations(step, contaminated, unwanted)
+    assert any("removed" in p for p in cumulative), (
+        f"against the original, a ~26 dB removal must trip the depth guard: {cumulative}"
+    )
+
+    per_step = budget.violations(step, contaminated, unwanted, previous=nearly_clean)
+    assert not any("removed" in p for p in per_step), (
+        f"a 1.6 dB cut must not trip the depth guard: {per_step}"
+    )
+
+
+def test_level_harm_stays_cumulative_even_when_the_step_is_gentle() -> None:
+    """A gentle step cannot excuse the stem being down 14 dB from where it started."""
+    x = _musiclike(20000, seed=22)
+    unwanted = _musiclike(20000, seed=23)
+    gutted = 0.2 * x
+    problems = HarmBudget().violations(gutted, x, unwanted, previous=gutted)
+    assert any("total level" in p for p in problems), problems
