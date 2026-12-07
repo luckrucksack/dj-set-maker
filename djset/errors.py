@@ -100,3 +100,15 @@ class ProvenanceMismatch(DjsetError):
 class DbCorrupt(DjsetError):
     code: str = "db-corrupt"
     exit_code: int = 3
+
+
+class SequenceError(DjsetError, ValueError):
+    """A set cannot be sequenced as asked: too few tracks, no tempo bridge, bad weights.
+
+    Subclasses ValueError as well, because it *is* one: a bad argument to a pure function.
+    Callers that catch ValueError keep working, and the CLI gets a real error envelope with an
+    exit code instead of a traceback.
+    """
+
+    code: str = "sequence"
+    exit_code: int = 1

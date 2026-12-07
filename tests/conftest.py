@@ -12,10 +12,25 @@ from djset.config import Config
 from djset.store import db
 
 
-@pytest.fixture
+@pytest.fixture(scope="session")
 def fixtures_dir() -> Path:
-    """Return the path to tests/fixtures."""
-    return Path(__file__).resolve().parent / "fixtures"
+    """Return the path to tests/fixtures, generating the audio if it is not there.
+
+    The WAV fixtures are synthesised, not committed: AGENTS.md forbids committing audio, and a
+    suite that only runs on the machine where the files happened to be left behind is not a
+    suite. `make_fixtures` is deterministic, so a fresh clone produces the same samples.
+    """
+    import subprocess
+    import sys
+
+    path = Path(__file__).resolve().parent / "fixtures"
+    if not (path / "prog_am_120.wav").exists():
+        subprocess.run(
+            [sys.executable, str(Path(__file__).resolve().parent / "make_fixtures.py")],
+            check=True,
+            capture_output=True,
+        )
+    return path
 
 
 @pytest.fixture

@@ -1,7 +1,8 @@
--- djset schema v2 — Recording / Asset / Release, evidence-based attributes, jobs, projects.
--- NOT YET WIRED INTO db.py. This file exists so the model is executable and testable before
--- any code depends on it. See SPEC-phase1.md §3 for the reasoning behind every constraint.
--- Load with: sqlite3 <db> < schema_v2.sql
+-- djset schema v3 — THE LIVE SCHEMA. db.py loads this file; this is what a new database is.
+-- Recording / Asset / Release, evidence-based attributes, jobs, projects, mix sets.
+-- Earlier versions are frozen next to it as schema_v2.sql / schema_v1.sql and exist only as
+-- migration sources: never edit them, never load them into a new database.
+-- See SPEC-phase1.md §3 for the reasoning behind every constraint.
 
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -260,11 +261,16 @@ CREATE TABLE IF NOT EXISTS mix_project (
   bit_depth      INTEGER NOT NULL DEFAULT 24,
   target_lufs    REAL,
   true_peak_ceiling_db REAL NOT NULL DEFAULT -1.0,
+  keylock        TEXT NOT NULL DEFAULT 'repitch' CHECK (keylock IN ('repitch','stretch')),
+  transition_bars REAL,
   settings_json  TEXT,
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL
 );
 
+-- A transition is a stored object, not a dict rebuilt at render time. Everything needed to
+-- re-render it identically is here: the regions, the phrase alignment, the tempo move, the
+-- harmonic relation, and the five-part DJ.Studio tuple (Volume/Bass/Mid/High + FX).
 CREATE TABLE IF NOT EXISTS mix_transition (
   transition_id TEXT PRIMARY KEY,
   project_id    TEXT NOT NULL REFERENCES mix_project(project_id) ON DELETE CASCADE,
@@ -272,8 +278,24 @@ CREATE TABLE IF NOT EXISTS mix_transition (
   to_index      INTEGER NOT NULL,
   start_bar     REAL NOT NULL,                  -- on the master grid, never seconds
   length_bars   REAL NOT NULL,
-  kind          TEXT NOT NULL CHECK (kind IN ('cut','crossfade','beat_blend','filter','echo_out')),
-  params_json   TEXT NOT NULL,                  -- eq curves, gain automation, fade shapes
+  duration_bars REAL NOT NULL,
+  kind          TEXT NOT NULL CHECK (kind IN
+                  ('cut','crossfade','beat_blend','filter','echo_out','bass_swap','volume_swap')),
+  curve         TEXT NOT NULL DEFAULT 'crossfade'
+                  CHECK (curve IN ('none','crossfade','fade_in','fade_out','swap','manual')),
+  strength      INTEGER NOT NULL DEFAULT 100 CHECK (strength IN (25,50,75,100)),
+  fx_in         TEXT NOT NULL DEFAULT 'none',
+  fx_out        TEXT NOT NULL DEFAULT 'none',
+  bass_swap_at  REAL NOT NULL DEFAULT 0.5 CHECK (bass_swap_at >= 0.0 AND bass_swap_at <= 1.0),
+  bass_gap_beats INTEGER NOT NULL DEFAULT 0 CHECK (bass_gap_beats IN (0,1,2,4)),
+  phrase_bars   INTEGER NOT NULL DEFAULT 0,
+  tempo_ratio   REAL NOT NULL DEFAULT 1.0,
+  harmonic_json TEXT,
+  vocal_overlap INTEGER NOT NULL DEFAULT 0,
+  energy_delta  REAL NOT NULL DEFAULT 0,
+  out_beat      REAL,
+  in_beat       REAL,
+  params_json   TEXT NOT NULL,                  -- the curve control points, verbatim
   created_at    TEXT NOT NULL,
   CHECK (to_index = from_index + 1)
 );
@@ -292,6 +314,9 @@ CREATE TABLE IF NOT EXISTS render (
   true_peak_db  REAL,                           -- measured after render, never assumed
   lufs          REAL,
   checksum      TEXT,                           -- sha256 of output, for repeatability proof
+  keylock       TEXT,                           -- what actually ran: repitch | stretch
+  master_bpm    REAL,
+  analysis_json TEXT,                           -- per-section RMS/peak/silence, measured
   error_message TEXT,
   created_at    TEXT NOT NULL,
   finished_at   TEXT

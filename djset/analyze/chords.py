@@ -160,7 +160,12 @@ class ChordsAnalyzer(Analyzer):
                 analyzer=self.name,
             ) from exc
 
-        resolved_path = str(ctx.audio_path.resolve())
+        # lv_chordia takes a path and opens it with libsndfile, which cannot read `.m4a`.
+        # Without this the model throws, the key analyser drops to its chroma tier, and the
+        # same audio reports a different key depending on its container.
+        from djset.decode import readable_path
+
+        resolved_path, temp_path = readable_path(ctx.audio_path)
         try:
             with (
                 open(os.devnull, "w", encoding="utf-8") as devnull,
@@ -176,6 +181,10 @@ class ChordsAnalyzer(Analyzer):
                 track_id=ctx.track.track_id,
                 analyzer=self.name,
             ) from exc
+        finally:
+            if temp_path:
+                with contextlib.suppress(OSError):
+                    os.unlink(temp_path)
 
         mapped: list[dict[str, Any]] = []
         for entry in raw_chords:

@@ -166,14 +166,14 @@ def test_transition_must_join_adjacent_tracks(db):
     with pytest.raises(sqlite3.IntegrityError):
         db.execute(
             """insert into mix_transition(transition_id,project_id,from_index,to_index,
-                    start_bar,length_bars,kind,params_json,created_at)
-               values('t','p1',0,2,1,8,'beat_blend','{}',?)""",
+                    start_bar,length_bars,duration_bars,kind,params_json,created_at)
+               values('t','p1',0,2,1,8,8,'beat_blend','{}',?)""",
             (NOW,),
         )
     db.execute(
         """insert into mix_transition(transition_id,project_id,from_index,to_index,
-                start_bar,length_bars,kind,params_json,created_at)
-           values('t2','p1',0,1,1,8,'beat_blend','{}',?)""",
+                start_bar,length_bars,duration_bars,kind,params_json,created_at)
+           values('t2','p1',0,1,1,8,8,'beat_blend','{}',?)""",
         (NOW,),
     )
     assert db.execute("select count(*) from mix_transition").fetchone()[0] == 1

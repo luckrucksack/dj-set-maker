@@ -127,52 +127,31 @@ class AnalysisContext:
         import numpy as np
         import soundfile as sf
 
-        path_str = str(self.audio_path)
+        # One decoder for ingest, analysis and render (djset.decode). It handles libsndfile,
+        # audioread and ffmpeg, and it resamples exactly once.
+        from djset.decode import decode_audio
 
-        try:
-            if self.track.duration_s is None:
-                info = sf.info(path_str)
-                self._check_duration_limit(info.duration, sr)
-            data, file_sr = sf.read(path_str, dtype="float32", always_2d=True)
-        except sf.LibsndfileError as sf_exc:
+        if self.track.duration_s is None:
             try:
-                import audioread
+                import soundfile as sf
 
-                with audioread.audio_open(path_str) as af:
-                    self._check_duration_limit(getattr(af, "duration", None), sr)
-                    file_sr = af.samplerate
-                    channels = af.channels
-                    chunks = [np.frombuffer(buf, dtype=np.int16) for buf in af]
-                if not chunks:
-                    data = np.zeros((0, channels), dtype=np.float32)
-                else:
-                    pcm = np.concatenate(chunks)
-                    data = (pcm.astype(np.float32) / 32768.0).reshape(-1, channels)
-            except AudioTooLong:
-                raise
-            except Exception as ar_exc:
-                # Last resort: shell out to ffmpeg. libsndfile cannot read AAC/m4a, and
-                # audioread is optional; ffmpeg is the one decoder present on every target.
-                y = self._decode_ffmpeg(sr, cause=ar_exc)
-                file_sr = sr
-                data = y.reshape(-1, 1)
-        except AudioTooLong:
-            raise
-        except Exception as exc:
-            raise DecodeError(
-                f"Failed to decode {self.audio_path}: {exc}",
-                track_id=self.track.track_id,
-            ) from exc
+                info = sf.info(str(self.audio_path))
+                self._check_duration_limit(info.duration, sr)
+            except Exception:
+                pass
+
+        data = decode_audio(
+            self.audio_path,
+            sr,
+            channels=1 if mono else 2,
+            duration_s=self.track.duration_s,
+            track_id=self.track.track_id,
+        )
 
         if mono:
-            y = data.mean(axis=1, dtype=np.float32) if data.shape[1] > 1 else data[:, 0]
+            y = data[:, 0]
         else:
             y = data.T
-
-        if y.shape[-1] > 0 and file_sr != sr:
-            y = librosa.resample(y, orig_sr=file_sr, target_sr=sr, res_type="soxr_hq")
-
-        y = np.clip(np.asarray(y, dtype=np.float32), -1.0, 1.0)
         result = (y, sr)
         self._cache[cache_key] = result
         return result

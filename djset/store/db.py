@@ -10,9 +10,10 @@ from djset.errors import SchemaVersionMismatch
 
 SCHEMA_PATH: Path = Path(__file__).with_name("schema.sql")
 SCHEMA_V1_PATH: Path = Path(__file__).with_name("schema_v1.sql")
+SCHEMA_V2_PATH: Path = Path(__file__).with_name("schema_v2.sql")
 
-SCHEMA_VERSION = 2
-SUPPORTED_VERSIONS = (1, 2)
+SCHEMA_VERSION = 3
+SUPPORTED_VERSIONS = (1, 2, 3)
 
 # v1 tables, in the order they must be renamed (children first is not required: SQLite
 # rewrites references on rename, so any order works, but this order reads naturally).
@@ -304,7 +305,7 @@ def migrate_v1_to_v2(conn: sqlite3.Connection) -> dict:
         # 8. Nothing may be lost: compare every source count to every copied count.
         _assert_conserved(conn, counts)
 
-        conn.execute("UPDATE schema_meta SET value = ? WHERE key = 'schema_version'", (str(SCHEMA_VERSION),))
+        conn.execute("UPDATE schema_meta SET value = ? WHERE key = 'schema_version'", ("2",))
         conn.execute("COMMIT")
     except Exception:
         conn.execute("ROLLBACK")
@@ -324,6 +325,121 @@ _PAIRS = {
     "library_stats": "legacy_library_stats",
     "model_licences": "legacy_model_licence",
 }
+
+
+# ---------------------------------------------------------------------------
+# v2 -> v3 migration
+# ---------------------------------------------------------------------------
+
+
+def _ddl_for(table: str) -> str:
+    """Pull one table's CREATE statement out of schema.sql.
+
+    Reading the DDL from the schema file instead of copying it into this module is the whole
+    point: a table rebuilt during a migration cannot drift from the table a fresh database
+    gets, because both come from the same text.
+    """
+    text = SCHEMA_PATH.read_text(encoding="utf-8")
+    pattern = re.compile(
+        r"CREATE TABLE IF NOT EXISTS\s+" + re.escape(table) + r"\s*\(.*?\n\);",
+        re.DOTALL,
+    )
+    match = pattern.search(text)
+    if match is None:
+        raise SchemaVersionMismatch(f"schema.sql has no CREATE TABLE for {table!r}")
+    return match.group(0)
+
+
+def _rebuild_table(conn: sqlite3.Connection, name: str) -> dict:
+    """Recreate `name` from schema.sql, carrying every existing row across.
+
+    Used when a CHECK constraint or a column set changes, which SQLite cannot ALTER. Rows
+    are copied column-by-column over the intersection, so a column that did not exist in the
+    old shape takes its DEFAULT and a column that no longer exists is dropped deliberately.
+    """
+    old = f"{name}_old"
+    before = conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
+    old_cols = {row[1] for row in conn.execute(f"PRAGMA table_info({name})")}
+    conn.execute(f"ALTER TABLE {name} RENAME TO {old}")
+    # The index keeps its name on the renamed table; drop it so the new one can take it.
+    for (idx_name,) in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='index' AND tbl_name=? AND name NOT LIKE 'sqlite_%'",
+        (old,),
+    ).fetchall():
+        conn.execute(f"DROP INDEX IF EXISTS {idx_name}")
+    conn.executescript(_ddl_for(name))
+    new_cols = {row[1] for row in conn.execute(f"PRAGMA table_info({name})")}
+    shared = sorted(old_cols & new_cols)
+    cols = ", ".join(shared)
+    conn.execute(f"INSERT INTO {name} ({cols}) SELECT {cols} FROM {old}")
+    conn.execute(f"DROP TABLE {old}")
+    after = conn.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
+    if after != before:
+        raise SchemaVersionMismatch(f"Rebuilding {name} lost rows: {before} -> {after}")
+    return {"rows": after}
+
+
+def migrate_v2_to_v3(conn: sqlite3.Connection) -> dict:
+    """Add the transition model, the keylock setting and the render measurements.
+
+    Additive wherever SQLite allows it (ALTER TABLE ADD COLUMN), and a table rebuild only
+    for mix_transition, whose CHECK constraint had to widen. Nothing is dropped and no row
+    is rewritten except the ones that must be.
+    """
+    counts: dict[str, int] = {}
+    conn.execute("PRAGMA foreign_keys = OFF")
+    try:
+        conn.execute("BEGIN")
+        for table, column, ddl in (
+            ("mix_project", "keylock", "TEXT NOT NULL DEFAULT 'repitch'"),
+            ("mix_project", "transition_bars", "REAL"),
+            ("render", "keylock", "TEXT"),
+            ("render", "master_bpm", "REAL"),
+            ("render", "analysis_json", "TEXT"),
+        ):
+            existing = {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}
+            if column not in existing:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+        counts["mix_transition"] = _rebuild_table(conn, "mix_transition")["rows"]
+        conn.execute(
+            "UPDATE schema_meta SET value = ? WHERE key = 'schema_version'", ("3",)
+        )
+        conn.execute("COMMIT")
+    except Exception:
+        conn.execute("ROLLBACK")
+        raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+    return {"migrated": True, "reason": "v2->v3", "counts": counts}
+
+
+def migrate(conn: sqlite3.Connection) -> dict:
+    """Bring any supported database up to SCHEMA_VERSION, chaining as needed."""
+    version = detect_version(conn)
+    if version is None:
+        raise SchemaVersionMismatch("Missing schema_meta / schema_version")
+    steps: list[dict] = []
+    if version == 1:
+        steps.append(migrate_v1_to_v2(conn))
+        version = 2
+    if version == 2:
+        steps.append(migrate_v2_to_v3(conn))
+        version = 3
+    if version != SCHEMA_VERSION:
+        raise SchemaVersionMismatch(f"Cannot migrate from version {version}")
+    if not steps:
+        return {"migrated": False, "reason": "already-current", "schema_version": version}
+    merged: dict[str, int] = {}
+    for step in steps:
+        for key, value in step.get("counts", {}).items():
+            merged[key] = value
+    return {
+        "migrated": True,
+        "reason": "->".join(s["reason"] for s in steps),
+        "schema_version": version,
+        "counts": merged,
+    }
 
 
 def _assert_conserved(conn: sqlite3.Connection, counts: dict) -> None:

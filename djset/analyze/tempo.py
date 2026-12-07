@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import logging
 
 import librosa
@@ -29,6 +30,12 @@ class TempoAnalyzer(Analyzer):
     def availability(self, cfg: Config) -> Availability:
         return Availability(True)
 
+    def _beat_this_readable(self, ctx: AnalysisContext) -> tuple[str, str | None]:
+        """A path beat_this can actually open, plus a temp file to clean up (or None)."""
+        from djset.decode import readable_path
+
+        return readable_path(ctx.audio_path, _LIBROSA_SR, 1)
+
     def _detect_beat_this(
         self,
         ctx: AnalysisContext,
@@ -39,21 +46,34 @@ class TempoAnalyzer(Analyzer):
         except ImportError:
             return None
 
+        import os
+
+        path, temp = self._beat_this_readable(ctx)
         try:
             tracker = File2Beats(checkpoint_path="final0", dbn=False)
-            raw_beats, raw_downbeats = tracker(str(ctx.audio_path))
+            raw_beats, raw_downbeats = tracker(path)
             beats = np.sort(np.asarray(raw_beats, dtype=np.float64).ravel())
             downbeats = np.sort(np.asarray(raw_downbeats, dtype=np.float64).ravel())
             if beats.size >= 4 and downbeats.size == 0:
                 downbeats = beats[::beats_per_bar]
             return beats, downbeats
         except Exception as exc:
-            logger.warning(
-                "beat_this inference failed for track_id=%s: %s; falling back to librosa",
-                ctx.track.track_id,
-                exc,
-            )
-            return None
+            # Deliberately not a fallback. The librosa tier gives a *different* answer on the
+            # same audio (measured: 1B/129.2 vs the model's 10A/130.4), and a wrong key is
+            # worse than no key — it silently drives sequencing and transition choice. A
+            # model that is installed but cannot read the input is an error for this
+            # attribute, not an invitation to guess with another one.
+            raise DecodeError(
+                f"beat_this is installed but could not analyse this file ({exc}); "
+                f"refusing to substitute librosa's beat grid and key for the model's answer. "
+                f"Convert the file to WAV, or uninstall beat_this to use the librosa tier.",
+                track_id=ctx.track.track_id,
+                analyzer=self.name,
+            ) from exc
+        finally:
+            if temp is not None:
+                with contextlib.suppress(OSError):
+                    os.unlink(temp)
 
     def _detect_librosa(
         self,

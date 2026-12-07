@@ -75,11 +75,11 @@ def test_json_envelope_shape(
 
 
 def test_db_init_creates_schema(db_path: Path, run_cli) -> None:
-    """Test 24: db init creates the v2 tables and records schema_version='2'."""
+    """Test 24: db init creates the v2 tables and records the current schema version."""
     code, payload = run_cli(["db", "init", "--json"])
     assert code == 0
     assert payload["ok"] is True
-    assert payload["data"]["schema_version"] == 2
+    assert payload["data"]["schema_version"] == db.SCHEMA_VERSION
 
     conn = db.connect(db_path)
     try:
@@ -119,7 +119,7 @@ def test_db_init_creates_schema(db_path: Path, run_cli) -> None:
         ver = conn.execute(
             "SELECT value FROM schema_meta WHERE key = 'schema_version'"
         ).fetchone()["value"]
-        assert ver == "2"
+        assert ver == str(db.SCHEMA_VERSION)
     finally:
         conn.close()
 

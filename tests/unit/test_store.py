@@ -42,10 +42,11 @@ def test_schema_version_mismatch(
 ) -> None:
     """Test 20: an unknown schema_version raises SchemaVersionMismatch and the CLI exits 3.
 
-    '3' is used because '1' and '2' are both readable now: '1' is migrated, '2' is current.
+    A version far above anything the code knows is used, so this test does not need editing
+    every time the schema advances.
     """
     db_conn.execute(
-        "UPDATE schema_meta SET value = '3' WHERE key = 'schema_version'"
+        "UPDATE schema_meta SET value = '999' WHERE key = 'schema_version'"
     )
     db_conn.commit()
 

@@ -23,6 +23,7 @@ from djset.errors import (
 )
 from djset.ingest.scan import scan as ingest_scan
 from djset.logging import configure as configure_logging
+from djset.mix.export import FORMATS
 from djset.store import db, queries
 
 _SCHEMA_VERSION = db.SCHEMA_VERSION
@@ -172,7 +173,78 @@ def _build_parser() -> _DjsetArgumentParser:
     bench_report.add_argument("run_id", metavar="RUN_ID")
     bench_report.set_defaults(command_name="bench report")
 
+    # ---- sequence / mix --------------------------------------------------
+    seq_parser = root_sub.add_parser(
+        "sequence", parents=[common], help="Order a set from analysed tracks"
+    )
+    _add_sequence_args(seq_parser)
+    seq_parser.set_defaults(command_name="sequence")
+
+    mix_parser = root_sub.add_parser("mix", help="Mix projects: build and inspect")
+    mix_sub = mix_parser.add_subparsers(dest="subcommand", required=True)
+
+    mix_build = mix_sub.add_parser(
+        "build", parents=[common], help="Sequence, plan transitions and render to one file"
+    )
+    mix_build.add_argument("--out", required=True, metavar="PATH", help="Output WAV path")
+    _add_sequence_args(mix_build)
+    mix_build.add_argument(
+        "--keylock", choices=("repitch", "stretch"), default="repitch",
+        help="repitch (turntable, default) or stretch (pitch preserved)",
+    )
+    mix_build.add_argument("--target-lufs", type=float, default=None)
+    mix_build.add_argument("--sample-rate", type=int, default=44100)
+    mix_build.add_argument("--ceiling-db", type=float, default=-1.0)
+    mix_build.add_argument(
+        "--preview-bars", type=float, default=None,
+        help="Render only this many bars from the start (same code path as the final)",
+    )
+    mix_build.set_defaults(command_name="mix build")
+
+    mix_show = mix_sub.add_parser(
+        "show", parents=[common], help="Show a stored mix project and its transitions"
+    )
+    mix_show.add_argument("project_id", metavar="PROJECT_ID")
+    mix_show.set_defaults(command_name="mix show")
+
+    mix_export = mix_sub.add_parser(
+        "export", parents=[common], help="Deliver a rendered project in every format, plus a cue sheet"
+    )
+    mix_export.add_argument("project_id", metavar="PROJECT_ID")
+    mix_export.add_argument("--out", required=True, metavar="DIR", help="Delivery directory")
+    mix_export.add_argument(
+        "--formats", default="wav24,flac24,wav16,aiff24,mp3_320",
+        help=f"comma separated, from {', '.join(FORMATS)}",
+    )
+    mix_export.add_argument("--title", default=None, help="Mix title for the cue sheet and filenames")
+    mix_export.set_defaults(command_name="mix export")
+
     return parser
+
+
+def _add_sequence_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--name", default=None, help="Project / set name")
+    parser.add_argument("--mode", choices=("mood", "fuzzy"), default="mood")
+    parser.add_argument("--key-weight", type=float, default=0.55)
+    parser.add_argument("--bpm-weight", type=float, default=0.30)
+    parser.add_argument("--energy-weight", type=float, default=0.15)
+    parser.add_argument("--first", default=None, metavar="TRACK", help="Locked opener")
+    parser.add_argument("--last", default=None, metavar="TRACK", help="Locked closer")
+    parser.add_argument("--length", type=int, default=None, help="How many tracks")
+    parser.add_argument("--direction", choices=("free", "asc", "desc"), default="free")
+    parser.add_argument(
+        "--max-bpm-jump", type=float, default=137.0, metavar="CENTS",
+        help="Refuse tempo moves wider than this (default 137 cents ~ 8%%). "
+             "Tracks that cannot reach any partner are reported, not force-fitted.",
+    )
+    parser.add_argument(
+        "--allow-tempo-jump", action="store_true",
+        help="When nothing beat-matches, cut or crossfade without tempo sync instead of "
+             "refusing or repitching. Each track plays at its own speed.",
+    )
+    parser.add_argument("--transition-bars", type=float, default=8.0)
+    parser.add_argument("--target-bpm", type=float, default=None)
+    parser.add_argument("--seed", type=int, default=7)
 
 
 def _infer_command_name(argv: list[str]) -> str:
@@ -188,9 +260,9 @@ def _infer_command_name(argv: list[str]) -> str:
         if arg.startswith("-"):
             continue
         tokens.append(arg)
-        if len(tokens) == 1 and tokens[0] in ("scan", "analyze", "show"):
+        if len(tokens) == 1 and tokens[0] in ("scan", "analyze", "show", "sequence"):
             return tokens[0]
-        if len(tokens) == 2 and tokens[0] in ("db", "models", "bench"):
+        if len(tokens) == 2 and tokens[0] in ("db", "models", "bench", "mix"):
             return f"{tokens[0]} {tokens[1]}"
     return " ".join(tokens) if tokens else "djset"
 
@@ -306,7 +378,7 @@ def _cmd_db_migrate(
             raise DbCorrupt(f"No djset schema found at {cfg.db_path}")
 
         if args.check:
-            needs = version == 1
+            needs = version < db.SCHEMA_VERSION
             data = {"path": str(cfg.db_path), "schema_version": version, "needs_migration": needs}
             human = [
                 f"{cfg.db_path}: schema v{version} — "
@@ -314,7 +386,7 @@ def _cmd_db_migrate(
             ]
             return (1 if needs else 0), version, data, [], [], human
 
-        result = db.migrate_v1_to_v2(conn)
+        result = db.migrate(conn)
         data = {"path": str(cfg.db_path), **result}
         counts = result.get("counts", {})
         if result["migrated"]:
@@ -598,6 +670,341 @@ def _cmd_bench(
     return 0, _SCHEMA_VERSION, res, [], [], [json.dumps(res)]
 
 
+def _resolve_track(candidates: list, token: str | None):
+    """Match a --first/--last token against a recording id prefix or a title substring."""
+    if not token:
+        return None
+    needle = token.strip().lower()
+    exact = [c for c in candidates if c.recording_id.lower().startswith(needle)]
+    if len(exact) == 1:
+        return exact[0]
+    titled = [c for c in candidates if needle in (c.title or "").lower()]
+    if len(titled) == 1:
+        return titled[0]
+    if not titled and not exact:
+        raise UsageError(f"no track matches {token!r}")
+    names = ", ".join(sorted(c.title for c in (titled or exact))[:6])
+    raise UsageError(f"{token!r} matches more than one track: {names}")
+
+
+def _sequence_set(args: argparse.Namespace, cfg: Config):
+    """Run the sequencer against the library. Shared by `sequence` and `mix build`."""
+    from djset.mix.project import candidates_from_library
+    from djset.mix.sequence import sequence as run_sequence
+
+    conn, schema_version = _open_existing_db(cfg)
+    try:
+        candidates = candidates_from_library(conn)
+        if len(candidates) < 2:
+            raise UsageError(
+                f"need at least two analysed tracks to sequence, found {len(candidates)}. "
+                "Run `djset scan` and `djset analyze --all` first."
+            )
+        first = _resolve_track(candidates, args.first)
+        last = _resolve_track(candidates, args.last)
+        result = run_sequence(
+            candidates,
+            mode=args.mode,
+            key_weight=args.key_weight,
+            bpm_weight=args.bpm_weight,
+            energy_weight=args.energy_weight,
+            direction=args.direction,
+            first=first.recording_id if first else None,
+            last=last.recording_id if last else None,
+            length=args.length,
+            max_bpm_jump_cents=args.max_bpm_jump,
+            seed=args.seed,
+            allow_tempo_jump=getattr(args, "allow_tempo_jump", False),
+        )
+        return conn, schema_version, result
+    except Exception:
+        conn.close()
+        raise
+
+
+def _cmd_sequence(args: argparse.Namespace, cfg: Config):
+    from djset.mix.project import build_transitions, plan_placements, save_plan
+
+    conn, schema_version, result = _sequence_set(args, cfg)
+    try:
+        grids = _grids_for(conn, result["order"])
+        placements, tempo, moves = plan_placements(
+            result["order"],
+            grids,
+            transition_bars=args.transition_bars,
+            target_bpm=args.target_bpm,
+        )
+        transitions = build_transitions(
+            result["order"], placements, args.transition_bars, keylock="repitch"
+        )
+        name = args.name or "set"
+        ids = save_plan(conn, name, result["order"], placements, tempo, transitions)
+        data = {
+            "set_id": ids["set_id"],
+            "project_id": ids["project_id"],
+            "name": name,
+            "mode": result["mode"],
+            "direction": result["direction"],
+            "weights": result["weights"],
+            "score": result["score"],
+            "greedy_score": result["greedy_score"],
+            "bpm_range": result["bpm_range"],
+            "total_beats": round(tempo.total_beats, 2),
+            "duration_s": round(tempo.total_seconds, 2),
+            "tempo_moves_pct": [round(m, 2) for m in moves],
+            "order": [
+                {
+                    "position": i,
+                    "recording_id": c.recording_id,
+                    "title": c.title,
+                    "bpm": c.bpm,
+                    "camelot": c.camelot,
+                    "energy": round(c.energy, 3),
+                    "start_s": round(tempo.seconds_at(p.start_beat), 2),
+                }
+                for i, (c, p) in enumerate(zip(result["order"], placements))
+            ],
+            "pairs": result["pairs"],
+            "excluded": result.get("excluded", []),
+            "transitions": [
+                {"from_index": t.from_index, "to_index": t.to_index,
+                 "kind": t.kind, "bars": t.duration_bars, "harmonic": t.harmonic,
+                 "tempo_from": t.tempo_from, "tempo_to": t.tempo_to}
+                for t in transitions
+            ],
+        }
+        human = _timeline_lines(result["order"], placements, transitions, tempo, name)
+        human += _exclusion_lines(result.get("excluded", []))
+        return 0, schema_version, data, [], [], human
+    finally:
+        conn.close()
+
+
+def _grids_for(conn, order: list) -> dict:
+    from djset.mix.timeline import BeatGrid
+    from djset.store import queries
+
+    grids = {}
+    for cand in order:
+        attrs = queries.get_attributes(conn, cand.recording_id)
+        grid_attr = attrs["beat_grid"].value if "beat_grid" in attrs else None
+        grids[cand.recording_id] = BeatGrid.from_attribute(grid_attr, cand.bpm, cand.duration_s)
+    return grids
+
+
+def _timeline_lines(order, placements, transitions, tempo, name: str) -> list[str]:
+    lines = [f"{name}: {len(order)} tracks, {tempo.total_seconds / 60:.1f} min, {tempo.total_beats:.0f} beats"]
+    tr_by_from = {t.from_index: t for t in transitions}
+    for i, (c, p) in enumerate(zip(order, placements)):
+        lines.append(
+            f"  {_mmss(tempo.seconds_at(p.start_beat))}  {c.title[:26]:<26} "
+            f"{c.bpm:6.2f}  {c.camelot or '--':>3}  e={c.energy:0.2f}"
+        )
+        tr = tr_by_from.get(i)
+        if tr:
+            lines.append(
+                f"  {_mmss(tempo.seconds_at(placements[i + 1].start_beat))}  "
+                f"  \u2514 {tr.duration_bars:g} bars {tr.kind} {tr.curve}@ {tr.tempo_from:.1f}->{tr.tempo_to:.1f} "
+                f"{tr.harmonic.get('label', '')}"
+            )
+    return lines
+
+
+def _exclusion_lines(excluded: list[dict]) -> list[str]:
+    """Say what was left out. A set that silently drops tracks is a set you cannot trust."""
+    if not excluded:
+        return []
+    lines = [f"  excluded {len(excluded)} track(s) that no transition could reach:"]
+    for item in excluded:
+        nearest = item.get("nearest")
+        tail = (
+            f" (nearest {nearest['title']} at {nearest['gap_cents']:+.0f} cents)"
+            if nearest
+            else ""
+        )
+        lines.append(f"    {item['title'][:28]:<28} {item['bpm'] or 0:6.1f}  {item['reason']}{tail}")
+    return lines
+
+
+def _mmss(seconds: float) -> str:
+    m, s = divmod(max(0.0, seconds), 60)
+    return f"{int(m):02d}:{s:04.1f}"
+
+
+def _cmd_mix_export(args: argparse.Namespace, cfg: Config):
+    from djset.mix.export import export_plan
+
+    formats = [f.strip() for f in args.formats.split(",") if f.strip()]
+    unknown = [f for f in formats if f not in FORMATS]
+    if unknown:
+        raise UsageError(f"unknown format(s) {unknown}; choose from {', '.join(FORMATS)}")
+
+    conn, schema_version = _open_existing_db(cfg)
+    try:
+        try:
+            result = export_plan(conn, args.project_id, Path(args.out), formats, title=args.title)
+        except KeyError:
+            raise TrackNotFound(f"no mix project with id {args.project_id!r}") from None
+
+        lines = [
+            f"exported {result['master']['track_count']} tracks "
+            f"({_mmss(result['master']['duration_s'])}) to {args.out}"
+        ]
+        for f in result["files"]:
+            lines.append(
+                f"  {Path(f['path']).name:<24} {f['format']:<5} {f['subtype']:<7} "
+                f"{f['sample_rate'] / 1000:.1f} kHz  {f['size_bytes'] / 1e6:6.2f} MB"
+                + ("  +dither" if f.get("dither") else "")
+            )
+        lines.append(f"  cue sheet: {Path(result['cuesheet']).name}")
+        lines.append(f"  chapters : {Path(result['chapters']).name}")
+        return 0, schema_version, result, [], [], lines
+    finally:
+        conn.close()
+
+
+def _cmd_mix_build(args: argparse.Namespace, cfg: Config):
+    from djset.mix.project import (
+        build_transitions,
+        plan_placements,
+        save_plan,
+    )
+    from djset.mix.render import record_render, render
+
+    conn, schema_version, result = _sequence_set(args, cfg)
+    try:
+        grids = _grids_for(conn, result["order"])
+        placements, tempo, moves = plan_placements(
+            result["order"],
+            grids,
+            transition_bars=args.transition_bars,
+            target_bpm=args.target_bpm,
+        )
+        transitions = build_transitions(
+            result["order"], placements, args.transition_bars, keylock=args.keylock
+        )
+        name = args.name or Path(args.out).stem
+        ids = save_plan(
+            conn,
+            name,
+            result["order"],
+            placements,
+            tempo,
+            transitions,
+            keylock=args.keylock,
+            sample_rate=args.sample_rate,
+            target_lufs=args.target_lufs,
+        )
+        end_beat = None
+        if args.preview_bars:
+            end_beat = min(tempo.total_beats, args.preview_bars * 4.0)
+        rendered = render(
+            conn,
+            ids["project_id"],
+            args.out,
+            keylock=args.keylock,
+            sample_rate=args.sample_rate,
+            target_lufs=args.target_lufs,
+            ceiling_db=args.ceiling_db,
+            end_beat=end_beat,
+        )
+        render_id = record_render(conn, ids["project_id"], rendered)
+
+        data = {
+            "project_id": ids["project_id"],
+            "set_id": ids["set_id"],
+            "render_id": render_id,
+            "name": name,
+            "mode": result["mode"],
+            "score": result["score"],
+            "tempo_moves_pct": [round(m, 2) for m in moves],
+            "render": rendered.as_dict(),
+            "transitions": [
+                {
+                    "from_index": t.from_index,
+                    "to_index": t.to_index,
+                    "kind": t.kind,
+                    "curve": t.curve,
+                    "strength": t.strength,
+                    "bars": t.duration_bars,
+                    "tempo_from": t.tempo_from,
+                    "tempo_to": t.tempo_to,
+                    "harmonic": t.harmonic,
+                    "bass_swap_at": t.bass_swap_at,
+                    "bass_gap_beats": t.bass_gap_beats,
+                }
+                for t in transitions
+            ],
+            "order": [
+                {
+                    "position": i,
+                    "title": c.title,
+                    "recording_id": c.recording_id,
+                    "bpm": c.bpm,
+                    "camelot": c.camelot,
+                    "start_s": round(tempo.seconds_at(p.start_beat), 2),
+                }
+                for i, (c, p) in enumerate(zip(result["order"], placements))
+            ],
+        }
+        human = _timeline_lines(result["order"], placements, transitions, tempo, name)
+        r = rendered
+        human += [
+            f"  render  {r.path}",
+            f"          {r.duration_s:.2f}s @ {r.sample_rate} Hz, {r.channels}ch, keylock={r.keylock}",
+            # Mastering numbers, not a hobby meter: true peak is measured on a 4x oversampled
+            # signal and LUFS is BS.1770-4 gated integration, not RMS wearing a new name.
+            f"          peak {r.peak_db:.2f} dBFS, true peak {r.true_peak_db:.2f} dBTP, "
+            f"rms {r.rms_db:.2f} dBFS"
+            + (f", {r.lufs:.1f} LUFS" if r.lufs is not None else ", LUFS unavailable")
+            + f", limiter {r.gain_reduction_db:.1f} dB, clipped samples {r.clipped_samples}",
+            f"          silence gaps: {len(r.silence_gaps)}"
+            + ("" if not r.silence_gaps else f" -> {r.silence_gaps[:3]}"),
+        ]
+        for sec in r.sections:
+            human.append(
+                f"          {_mmss(sec['start_s'])} {sec['kind']:<10} {sec['title'][:30]:<30} "
+                f"rms {(format(sec['rms_db'], '.1f') if sec['rms_db'] is not None else '  --'):>6} "
+                f"peak {sec['peak_db'] if sec['peak_db'] is None else format(sec['peak_db'], '.1f'):>6}"
+            )
+        return 0, schema_version, data, [], [], human
+    finally:
+        conn.close()
+
+
+def _cmd_mix_show(args: argparse.Namespace, cfg: Config):
+    from djset.mix.project import load_plan
+
+    conn, schema_version = _open_existing_db(cfg)
+    try:
+        data = load_plan(conn, args.project_id)
+        project = data["project"]
+        human = [
+            f"{project['name']}  project={project['project_id']}",
+            f"  master {project.get('master_tempo') or 0:.2f} BPM, keylock={project.get('keylock')}, "
+            f"{len(data['order'])} tracks",
+        ]
+        for i, item in enumerate(data["order"]):
+            human.append(
+                f"  {i}: {item.get('title', item['recording_id'][:8])[:28]:<28} "
+                f"{item.get('bpm') or 0:6.2f} {item.get('camelot') or '--':>3}"
+            )
+        for tr in data["transitions"]:
+            human.append(f"  transition {tr.from_index}->{tr.to_index}: {tr.describe()}")
+        payload = {
+            "project": project,
+            "order": data["order"],
+            "transitions": [
+                {"from_index": t.from_index, "to_index": t.to_index, "kind": t.kind,
+                 "params": t.to_params()}
+                for t in data["transitions"]
+            ],
+        }
+        return 0, schema_version, payload, [], [], human
+    finally:
+        conn.close()
+
+
 def _dispatch(
     args: argparse.Namespace, cfg: Config
 ) -> tuple[int, int, Any, list[dict], list[dict], list[str]]:
@@ -620,6 +1027,14 @@ def _dispatch(
         return _cmd_models_fetch(args, cfg)
     if cmd in ("bench run", "bench report"):
         return _cmd_bench(args, cfg)
+    if cmd == "sequence":
+        return _cmd_sequence(args, cfg)
+    if cmd == "mix build":
+        return _cmd_mix_build(args, cfg)
+    if args.subcommand == "export":
+        return _cmd_mix_export(args, cfg)
+    if cmd == "mix show":
+        return _cmd_mix_show(args, cfg)
     raise UsageError(f"Unknown command: {cmd}")
 
 

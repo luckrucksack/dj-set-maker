@@ -62,8 +62,55 @@ $ DJSET_BENCH=1 .venv/bin/python -m pytest tests/acceptance -q
 - The test fixtures and `tests/make_fixtures.py` — synthesised, truth known by construction.
 - Every licence finding. Nothing in this critique touches weights licensing.
 
+## Wired (commit `4afc9bd`)
+
+The v2 model is no longer a spec artifact. `schema.sql` **is** v2; `db.py` loads it at version 2 and
+carries `migrate_v1_to_v2()`; `queries.py` reads through `v_attribute_resolved` and writes one
+attribute row per observation; `djset db migrate [--check]` converts a v1 database in one transaction,
+renaming the old tables to `legacy_*` rather than dropping them.
+
+Verified by execution, not assertion: **81 passed, 1 skipped** (53 original + 11 schema + 9 migration +
+8 asset-swap). An mp3→flac swap keeps the recording id, all 21 attributes, the key (A minor) and the
+cue at 2.0 s, and the deleted path stops resolving.
+
 ## Migration note
 
 No user data exists yet — the DBs created during the build were throwaway (`/tmp/v.db`, `/tmp/b2.db`).
 So the "migration" is a schema replacement plus a one-way importer for any DB a user may already have
 made. That importer is cheap to write *now* and impossible to write later, so §3.4 specifies it.
+
+## Post-analysis stack (uncommitted -> this commit)
+
+Timeline, keylock, DSP, transitions, sequencer, project, renderer and export all land together
+because none of them is useful alone: a renderer with no timeline is a mixer, a sequencer with no
+renderer is a suggestion.
+
+What was measured, not asserted:
+
+- **Preview == final.** The one-conductor rule is now true at sample level. The divergence was not
+  the stretcher and not the limiter: `apply_eq`/`apply_lowpass` wrote into `empty_like` while their
+  block grid was anchored to the *timeline*, so the first block could start before the buffer and
+  leave the head of every chunk unwritten. `zeros_like` plus a block loop that begins one block
+  early fixed it, and `t0` became an integer sample count so window and full renders agree exactly.
+  Three window renders now hash identically and window-vs-full is 0.0 on transition-free spans.
+- **The click test was measuring the library, not the renderer.** `tests/mixlib.py` declared 130.4
+  BPM for fixtures that measure 128.00 by onset period. The beat grid was seeded at 130.4, so every
+  click landed 2.4 BPM off the grid the renderer was asked to honour. Corrected table, and the
+  onset detector now measures a signed offset from the nearest grid beat instead of a raw
+  threshold.
+- **Strength is a power warp, not an S-curve blend.** A symmetric S-curve moved the 25 % point by
+  0.0365, which is not audible as "a lighter touch"; `xs ** (1 + 1.5(1-s))` holds the outgoing
+  track's level longer and swaps later and faster.
+- **Transition curves are endpoint-inclusive.** With `endpoint=False` the last sample still carried
+  ~1.6 % of the outgoing track, a -36 dB step at the end of every placement.
+- **True peak is measured, not assumed.** `true_peak_db()` oversamples 4x in blocks (ITU-R
+  BS.1770-4 style); the limiter previously reported `max(abs(x))` and called it true peak, which
+  cannot see the inter-sample overs it claims to measure. LUFS is pyloudnorm's gated BS.1770-4
+  integration, not RMS.
+- **Tempo ramps have a shape.** `TempoSegment.shape` is `linear` (closed form, unchanged) or
+  `s_curve` (smoothstep, integral by a 2049-node trapezoid table cached per ramp) because a linear
+  tempo change has a corner at both ends and an S-curve does not.
+- **Export is real.** WAV 16/24/32f, AIFF, FLAC, MP3 320, cue sheet and chapter list, all exercised
+  by tests that read the written files back. TPDF dither at 16-bit only, seeded from the project
+  id so the same project exports byte-identically; FLAC at 24-bit round-trips bit-exact against the
+  master.
