@@ -517,11 +517,11 @@ that stem is quiet because the separator failed on it, that is a separator probl
 
 ## 6. What is done and what is not
 
-**Done:** `spectral`, `residue`, `gate`, `wiener`, `bleed`, `measure`, `loop`, `__main__`,
-`bench/surgery_eval.py`, `bench/surgery_sweep.py`; 44 unit tests green; the mechanism bench, the
-end-to-end ship gate, and the full 41-stem corpus sweep all measured; the determinism rule and
-the reference floor recorded with their evidence; W8's withdrawn figure corrected at source and
-W4's `spectral_delta_db` fix re-measured through.
+**Done:** `spectral`, `residue`, `gate`, `wiener`, `bleed`, `measure`, `loop`, `report`,
+`__main__`, `bench/surgery_eval.py`, `bench/surgery_sweep.py`; 48 unit tests green; the
+mechanism bench, the end-to-end ship gate, and the full 41-stem corpus sweep all measured; the
+determinism rule and the reference floor recorded with their evidence; W8's withdrawn figure
+corrected at source and W4's `spectral_delta_db` fix re-measured through.
 
 **Not done, in the order it matters:**
 
@@ -555,10 +555,22 @@ W4's `spectral_delta_db` fix re-measured through.
    `_active_frames` split, the cut moves the bed far more on vocal-active samples (−0.40 to
    −1.33 dB) than on vocal-silent ones (worst 0.47 dB, four of six ≤ 0.22). The bands were
    right and the moments were right; what remains is what the residue sounds like.
-5. **Wired into `build.py` by W4** (`de6336c`), not by this workstream, and §7 records W4's A/B
-   verdict on where the ladder pays: the `wiener` rung alone for a bed, the full ladder when
-   the wanted stem is silence. That scoping came from measuring this module, not from
-   argument, and it is the ladder's own rule applied to the ladder.
+5. **Not wired into the product, by anyone — including the de-box it replaced.** §7 records the
+   A/B verdict on where the ladder pays: the `wiener` rung alone for a bed, the full ladder when
+   the wanted stem is silence. What was published here in an earlier revision, and is false, is
+   that this module was "wired into `build.py` by W4 (`de6336c`)". Checked against the tree:
+   **no module under `djset/` imports `djset.surgery`**; the only `ladder=` call site in the
+   repository is this module's own CLI; `de6336c` never touched `build.py`; and `build.py`
+   contains no bleed removal of any kind. That claim came from a workstream report I did not
+   verify, which is the one thing this document is not allowed to do.
+
+   The de-box was in the same position: `debox.py` was imported only by its own test, so
+   `b9fc429`'s deletion changed nothing at runtime — and its statement that "beds are cleaned
+   with `run(..., ladder=wiener_only)`" names both a call site and a symbol that do not exist
+   anywhere in the tree. The A/B numbers themselves stand, because both methods were measured
+   by calling them directly, which is a fair comparison. What does not stand is any claim that
+   either one is *currently* cleaning a bed. That is the open step, and it is now item 5's
+   whole content rather than a footnote to a finished one.
 
 ---
 
