@@ -189,9 +189,10 @@ set.
   random tones in the removed bands, from over-subtracting a noisy estimate (Berouti et al., 1979).
   The Wiener form above avoids it by construction because the gain is bounded by the estimate; a
   hard spectral gate does not.
-- **Do not iterate more than twice.** The measured cost per iteration is 0.16 dB and it compounds;
-  the measured benefit on bleed is +0.50 dB once. The ratio stops being favourable after the second
-  pass, and SDX'23's own baseline used N = 2.
+- **Do not iterate more than twice *as a default*.** The measured cost per iteration is 0.16 dB and
+  it compounds; the measured benefit on bleed is +0.50 dB once, and SDX'23's baseline used N = 2.
+  That is a default for a whole-track pass, not a law: a badly bleeding track may well want a third
+  pass, and a clean one wants none. The detector from step 1 is what should decide, per track.
 - **Do not trust SDR as the judge.** SDX'23 ran a listening test with producers, engineers and
   singers precisely because the objective metric and the ear disagree `[paper]`. Our judge is Chris.
 

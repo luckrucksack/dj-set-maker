@@ -285,7 +285,8 @@ sustained brass fanfare — scores 0.634 because the fanfare hits the grid. So t
 rhythm, not timbre: `perc_frac` (Chacksfield is at corpus p5, 0.047) is carried as an annotation
 because it is what he named, but it is not the dimension. The whole exotica pool scores well here
 because it is staccato, which is why his instinct that "the more exotica style stuff can work
-better" is a measurable statement about his own library.
+better" is a measurable statement about his own library — as a tendency of the pool, not a rule
+about any one record. The floor below p25 is a warning label, never a filter.
 
 **Salience** exists because of his sentence about notability, and because the floor is
 asymmetrical — at least one part. The one measured signal that survived testing is bar-lag chroma

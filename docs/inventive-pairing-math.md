@@ -124,6 +124,36 @@ is a count and therefore comparable across corpus sizes. Recorded, not acted on.
 
 ---
 
+**1.5 What one verdict licenses — the rule this document is bound by.**
+
+Chris, on being over-corrected: *"Just because I say something doesn't work in one situation
+doesn't necessarily mean that it won't work in a different situation. Don't overdo things based on
+pain."*
+
+That is a constraint on how every number above is used, and it is easy to violate while quoting real
+measurements. A verdict is evidence about **one pairing, in one configuration, at one moment**. It
+licenses a hypothesis. It does not license a rule, and the temptation is strongest exactly where the
+verdict was most emphatic.
+
+| a verdict licenses | a verdict does not license |
+|---|---|
+| "this pairing, this way, did not work" | "this record is bad" |
+| "smooth strings over *this* percussive bed failed" | "smooth strings do not work over beds" |
+| "the wheel split held at 12 verdicts" | "wheel distance is a gate" |
+| "four similarity measures did not separate these 16" | "similarity is not measurable" |
+| "windowed residual is not a gate" | "windowed measurement is useless" |
+
+Every "do not build" in this document is therefore scoped: it means *do not build it on this
+evidence*, and the evidence is named so the scope can be re-checked. Where a negative result is
+strong (the four similarity measures) it is strong because it is four measures against sixteen
+pairings, not because it was painful.
+
+The corollary is the interesting one: **a rejected pairing is often a rejected configuration, not a
+rejected record.** Slot 17's Chacksfield may work as a pad under a bed rather than as the lead; slot
+15's Hawkshaw may work at a different ratio or with ducking; Pixies were demoted to
+instrumental-beds-only for one bed type and that demotion says nothing about another. The ledger
+should record the configuration, not just the pairing, or it will teach us the wrong rule.
+
 ## 2. Design: four operators, three dials
 
 The response to "too many rigid parameters" is not fewer dimensions. It is **more dimensions and
@@ -376,8 +406,10 @@ A pairing whose `SALIENCE` is below the corpus median is **allowed but labelled*
 `no_notable_part` in the plan, so the ledger can answer whether those ever survive. That is the
 loose-parameter philosophy applied to the one dimension where a hard filter would be most tempting
 and most wrong: a notable record with no groove was rejected in batch 4 (Muppets × Cantaloop —
-*"there just wasn't a good groove thing happening"*), which proves notability alone is not
-sufficient and therefore cannot be a gate.
+*"there just wasn't a good groove thing happening"*). One verdict is enough to show notability is not
+*always* sufficient, which is enough to stop it being the only criterion — it is not enough to
+conclude it is never sufficient. A hard floor would also have to answer for the reverse case, a
+pairing nobody would call notable that works anyway, and nothing in the ledger addresses that yet.
 
 **Three signals, ranked by how much they can be trusted:**
 
@@ -405,12 +437,15 @@ Two failure modes, so I measured four candidate measures `[measured]`:
 | mean per-band level excess (6 dB threshold) | 0.04 dB | 0.26 dB | weak, and keeper 002 breaks it at 2.26 dB |
 | worst-band level excess | keeper 002 at **25.96 dB** (6.7–12 kHz) | reject 13 at 12.54 dB (40–80 Hz) | **no** — it flags a keeper hardest |
 
-**"Too similar" is not measurable as similarity in our feature set.** The rejects are not more
-similar than the keeps on any of the four measures. A similarity penalty would have scored slot 15
-as *less* similar than four keepers. So do not build one: Chris's hypothesis is about musical
-function (both parts doing the same job, with nothing underneath to carry the groove), and none of
-our dimensions measures function. That is a gap to name, not to paper over with a proxy that
-happens to be available.
+**"Too similar" is not measurable as similarity *by these four measures, on these pairings*.** The
+rejects are not more similar than the keeps on any of the four. A similarity penalty built on them
+would have scored slot 15 as *less* similar than four keepers.
+
+What that licenses: do not build a similarity penalty on band shape, band level, pulse agreement or
+density. What it does not license: "similarity does not matter". Chris's hypothesis is about musical
+function — both parts doing the same job with nothing underneath to carry the groove — and none of
+these four measures function. That is a gap to name. It is also a gap that one more dimension might
+close, and slot 15 alone should not be the reason to stop looking.
 
 **What the diagnostic does give is *where* a render fights, which is a render control and not a
 ranker dimension.** Slot 13's worst band is **40–80 Hz at 12.54 dB excess**, and the per-band
@@ -507,7 +542,16 @@ readings.
 happens when the lead's own events land on them. A legato string pad can be perfectly beat-aligned
 and still float, because it has almost nothing to align. That is not a failure of tuning; it is a
 failure of **articulation**, and it is why the whole exotica pool behaves better than smooth-string
-easy listening: Esquivel and Denny are staccato. Chris's instinct about his own pool is measurable.
+easy listening: Esquivel and Denny are staccato.
+
+**Scope, because this is where over-generalising is most tempting.** One confounded verdict (§ the
+slot-17 note above) plus five of eight rejects below a floor is enough to propose a dimension and
+nowhere near enough to conclude that smooth strings do not work. The defensible claim is narrow:
+*sustained, low-articulation material as the lead over a percussive bed failed here, twice, and
+never survived.* The claim it does not support is that smooth strings are bad material — the same
+strings under a bed, or against a legato groove, or at a slow ratio, are untested. Chris's own
+words scope it correctly and I should keep his scoping: *"hard to find a groove to go with"* is a
+statement about finding a partner, not a verdict on the strings.
 
 ```
 ARTICULATION(S) = on_beat_onset_energy(lead)     # asymmetric: it is a property of the lead
@@ -740,7 +784,7 @@ is better informed. So the success metric for a batch is not "keeps per batch" �
 
 | # | item | cost | why now |
 |---|---|---|---|
-| 1 | **Loosen the lock gate to its measurement resolution** (10 ms on a 20 ms grid) | hours | the gate is half a quantisation step. The *windowed* replacement was tested and rejected by W4 — finer measurement made every track worse, so do not rebuild it (§2.7) |
+| 1 | **Loosen the lock gate to its measurement resolution** (10 ms on a 20 ms grid) | hours | the gate is half a quantisation step. W4 tested a *windowed replacement as a gate* and it lost, because the tightest window flatters a wandering track (§2.7). Windowed residual may still be the right measure for *choosing an excerpt* — that is a different question, and untested |
 | 1b | **Band-level ducking, clock-quantised** (§2.10) | a week | the one fix Chris asked for by name, and the measured diagnosis of slot 13 is 18.5 dB of bass gap |
 | 2 | **Read the three unused dimensions** (`pulse`, `density`, `hf`) into the ranker | hours | already measured for all 96 tracks; the keepers spread across them |
 | 3 | **Ratio render, wired end to end** (`bed_ratio` + CLI + lattice-aware gate) | a day | field exists, never exercised; 16 % of the corpus sits on a lattice `[measured]` |
@@ -783,7 +827,8 @@ State these now so they cannot be rationalised later:
    12, wheel 2, rejected). It should now be treated as a soft dimension with a weight, never a gate.
 5. **Similarity hypothesis.** If "too similar" ever separates keeps from rejects on a measure that
    is *not* band shape, band level or pulse agreement, the negative result in §2.9 is wrong and
-   should be replaced. Until then, do not build a similarity penalty: four measures all failed.
+   should be replaced. Until then, do not build a similarity penalty *on those four measures* —
+   which is a narrower instruction than "similarity does not matter", and deliberately so.
 6. **Notability hypothesis.** If `rep_asym` fails to separate over the next 8 verdicts, drop it and
    keep only the cover relation and Chris's own tags.
 
