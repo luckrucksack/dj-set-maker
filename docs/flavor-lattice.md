@@ -195,6 +195,11 @@ salience:
   asym_dimension: true      # |rep_lead - rep_bed| rides as a contrast dim, not a gate
   external: cover_relation  # the strongest notability signal we have, and it is free
 
+articulation:
+  lead_floor: corpus_p25     # beat-synchronous onset energy; below this is ALLOWED but labelled
+  label_when_below: low_articulation
+  texture: perc_frac         # annotation only — timbre is not rhythm (see §2.1b)
+
 ducking:
   enabled: true
   priority: [voice, groove, harmony]   # the competing part is ducked under the priority part
@@ -261,7 +266,7 @@ disagreement itself is the finding — a 10 ms gate on a measure that three impl
 to 8 ms, 99 ms and 540 ms is not a gate, it is a coin toss with a threshold attached. Pin the
 definition first, then set the number.
 
-### 2.1a Why `ducking` and `salience` are in the spec at all
+### 2.1a Why `articulation`, `ducking` and `salience` are in the spec at all
 
 Neither is a ranker dimension; both came from batch-4 verdicts as *build* requirements.
 
@@ -271,6 +276,16 @@ measurement agrees with the ear and names the band: 18.5 dB of gap at **40–80 
 electronic record with no low end (−23.4 dB) and a bass-heavy break (−4.9 dB). The clock
 quantisation is what makes it this flavor's ducking rather than a generic compressor: at 3:2 the
 duck events land on lattice points, so the pumping becomes part of the polyrhythm.
+
+**Articulation** exists because of slot 17: *"Sometimes really smooth strings like that are hard
+to find a groove to go with. Probably the more exotica style stuff can work better."* `[measured]`
+The number that separates the two readings of that sentence is **beat-synchronous onset energy**:
+every keeper sits at 0.479 or above, five of eight rejects below it, and the batch-4 keeper — a
+sustained brass fanfare — scores 0.634 because the fanfare hits the grid. So the dimension is
+rhythm, not timbre: `perc_frac` (Chacksfield is at corpus p5, 0.047) is carried as an annotation
+because it is what he named, but it is not the dimension. The whole exotica pool scores well here
+because it is staccato, which is why his instinct that "the more exotica style stuff can work
+better" is a measurable statement about his own library.
 
 **Salience** exists because of his sentence about notability, and because the floor is
 asymmetrical — at least one part. The one measured signal that survived testing is bar-lag chroma

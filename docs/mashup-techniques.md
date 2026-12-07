@@ -157,6 +157,12 @@ spectral repair of the notched band, transient re-shaping on percussion, and har
 re-excitation of thin material. That is a mastering chain applied to a stem, and it needs its own
 A/B discipline or it will just make everything louder and worse.
 
+**d. Making the leftover disappear.** The second pass — detect the surviving voice, subtract it,
+gate the removal to the vocal envelope — is specified and measured in
+`docs/separation-refinement.md`. It is a separate document because it is a different problem from
+choosing sources: a median 14 % of the bed's vocal band is a filtered copy of the removed vocal,
+and one Wiener subtraction takes that down by 19.3 dB.
+
 ## What I would build, in order
 
 1. **Structural detection + section mapping** (method 2). Highest value, and it is what turns

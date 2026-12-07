@@ -2,9 +2,9 @@
 
 Status: **design, no product code.** Read-only research. Every number below was measured on
 2026-12-07 from `~/Music/djset-candidates/candidates_v5.db` (96 unique tracks, 4,560 unordered
-pairs) and the taste ledger (**16 verdict entries covering 15 distinct pairings: 8 keep, 7
-reject** — batch 4 added four entries on 2026-12-07; slots 002 and 005 are two verdicts on one
-pairing, and slots 11 and 16–18 are rendered but unjudged). The probe scripts are in
+pairs) and the taste ledger (**17 verdict entries covering 16 distinct pairings: 8 keep, 8
+reject** — batch 4 added four entries on 2026-12-07 and slot 17 a fifth; slots 002 and 005 are two
+verdicts on one pairing, and slots 11, 16 and 18 are rendered but unjudged). The probe scripts are in
 `~/.hermes/profiles/music/cache/scratch/w8_probe*.py`; §10 says how to re-run them.
 
 Companion docs from the same design pass:
@@ -13,6 +13,9 @@ Companion docs from the same design pass:
   jazz-rap, Cash/Rubin, *Has Been*) and the `lattice` flavor spec, with the 13-candidate list.
 - `docs/arrangement-model.md` — Part 4: the project/parts format for N-source weaves, the DAWs
   worth ransacking, and what changes in this math at three parts.
+- `docs/separation-refinement.md` — what survives the first separation pass, measured on our own
+  stems, and the second-pass suppressor. Read it with §2.9: it is the third candidate explanation
+  for "too similar", and it was tested.
 
 Evidence labels, same convention as `docs/mashup-techniques.md`:
 
@@ -54,7 +57,7 @@ passed on, and the outlandish ones he had to ask for became 6 of 8 keepers.
 
 The ranker only ever shows him the top of a 1 % sliver, and the sliver is defined by agreeing.
 
-**What the 15 pairings actually contain [measured].**
+**What the 16 pairings actually contain [measured].**
 
 | verdict | lead | bed | Δ¢ | ratio | wheel | Δenergy | Δpulse | band overlap |
 |---|---|---|---|---|---|---|---|---|
@@ -73,6 +76,7 @@ The ranker only ever shows him the top of a 1 % sliver, and the sliver is define
 | reject 12 | muppets-rainbow | rap-cantaloop | 12.86 | 1:1 | **2** | 3 | 0.009 | 0.71 |
 | reject 13 | dissevelt-kid | rap-jump | 24.74 | 1:1 | 3 | 1 | 0.084 | 0.35 |
 | reject 15 | hawkshaw-champ | rap-shook | 13.82 | 1:1 | 4 | 1 | 0.169 | 0.49 |
+| reject 17 | chacksfield | rap-rebirth | **90.84** | 1:1 | **5** | 1 | 0.291 | — |
 
 Four findings, in order of how much they change the design:
 
@@ -159,6 +163,8 @@ and repetition, which are one STFT pass over a 30 s preview each (~0.1 s per tra
 | contrast | `bright` — \|Δhf_ratio\| | attribute | built, unused |
 | contrast | `wheel` — Camelot wheel distance (mode-blind) | `djset.camelot` | built |
 | contrast | `stereo` — L/R decorrelation (ping-pong records are wide) | measurable per file | new (cheap) |
+| articulation | `on_beat_energy` of the lead — beat-synchronous onset share (§2.11) | measured here | new, hypothesis |
+| texture | `perc_frac` of the lead — HPSS percussive share (§2.11) | measured here | annotation, not a dimension |
 | salience | `notable` — bar-lag chroma repetition, max of the two parts (§2.8) | measured here | new, hypothesis |
 | salience | `asym` — \|rep_lead − rep_bed\| (§2.8) | measured here | new, hypothesis |
 | diagnostic | per-band level excess, worst band (§2.9) | measured here | new — a **render control**, not a ranker dim |
@@ -271,10 +277,10 @@ byte-for-byte. Log it with the batch; a batch that cannot be reproduced is not e
 
 | design | free parameters | verdicts available | verdicts per parameter |
 |---|---|---|---|
-| weighted sum over 12 dims | 12 weights + 12 tolerances = 24 | 15 | 0.63 |
-| four fixed operators + 3 dials | **3** | 15 | **5.0** |
+| weighted sum over 12 dims | 12 weights + 12 tolerances = 24 | 16 | 0.67 |
+| four fixed operators + 3 dials | **3** | 16 | **5.3** |
 
-A weighted sum over 12 dimensions on 15 pairings has more parameters than data. It will fit
+A weighted sum over 12 dimensions on 16 pairings has more parameters than data. It will fit
 perfectly and predict nothing — and it will look like progress, because the fit improves. The
 operator design has three knobs a human sets by taste (`lock_family`, `contrast_appetite`, `wild`),
 which is the correct amount of human input for a corpus this size: it encodes *what kind of thing
@@ -296,24 +302,37 @@ measurement underneath it. The current bed gate is 10 ms RMS residual — on a b
 to **20 ms** (W5 measured 100 % of 3,397 stored beat times as exact multiples of 0.02 s). The gate
 is half of one quantisation step: it is gating on noise.
 
-**[measured]** Worse, the gate is computed over the whole 30 s preview, but a render uses an
-excerpt. Recomputing the same residual over 16-beat windows:
+That argues for a **looser** gate, not a cleverer one. It does not argue for a *finer* one, and the
+difference matters, because the obvious fix was wrong.
 
-| track | global residual | 16-beat windowed | gate verdict today |
+**A hypothesis I proposed, and W4 killed [measured, negative].** The gate is computed over the whole
+30 s preview, but a render uses an excerpt — so I proposed replacing it with a 16-beat windowed
+residual. The motivation was a number: recomputing over 16-beat windows made Planet Rock (excluded)
+come out *tighter* than Devo (accepted), 9.22 ms against 9.01 ms.
+
+W4 then ran **four** estimators over the three refused beds and seven accepted ones — full-track,
+sub-20 ms sub-grid, free-period refit, first-32-beats. **Finer measurement made every track worse,
+accepted ones included:**
+
+| track | full-track | sub-grid | first 32 beats |
 |---|---|---|---|
-| rap-planetrock | 16.30 ms | **9.22 ms** | excluded |
-| rap-rappers-delight | 13.58 ms | 16.51 ms | excluded |
-| rap-cream | 16.38 ms | 15.87 ms | excluded |
-| rap-cantaloop | 11.39 ms | 7.93 ms | excluded |
-| tricky-hell (accepted) | 8.59 ms | 8.23 ms | accepted |
-| devo-whip-it (accepted) | 7.83 ms | 9.01 ms | accepted |
-| mottola-roman (accepted as lead) | 1780 ms | 14.19 ms | accepted |
+| rap-planetrock | 13.91 ms | 15.05 ms | 17.12 ms |
 
-Planet Rock's windowed residual is **tighter than Devo's**, which the gate accepts. The gate is not
-measuring "this break can hold a tempo for the excerpt"; it is measuring "this break's average tempo
-did not move over 30 s", which is a property of programmed music. A played break wanders slightly
-and is penalised for being played. That is a parameter that should be loose — or better, replaced
-by a windowed measurement with a drift allowance (§4.4).
+So the 9.22 ms was **selection bias**: picking the tightest window flatters a track whose
+full-track steadiness is genuinely bad. Windowed tightness is not a qualifier, the gate is
+unchanged, and the mechanism the gate is actually testing — "this break's average tempo did not
+move over 30 s" — turns out to be the right property after all. A played break that wanders is
+penalised, and on this evidence it should be.
+
+**The consequence for the lattice, which is the real finding.** Pair-hold requires **full-track grid
+steadiness on both sides**. W4 checked all 93 lattice candidates: only **20 hold tempo on both
+sides**, and the tightest ratio among those is **5:4**. That is a far stronger constraint than §3.3
+assumed, and it reorders that table: 5:4 is where a pair-hold render is actually available today,
+and every 3:2 candidate below is conditional on a steadiness check that most of the corpus fails.
+
+I record this as a correction rather than an amendment because the windowed-gate claim was in this
+document, presented as measured, and it was wrong. The measurement was real; the inference from it
+was not.
 
 ### 2.8 Notability: an asymmetrical operator
 
@@ -429,9 +448,103 @@ Ducking is the fix, and it belongs in the renderer, not the ranker.
   `gain_bound_by: full-band cap`, with `stem_mid_lufs_300_4k` the binding constraint. That is one
   number held for 27 s. Ducking is the same decision made continuously.
 
+**A third candidate explanation, tested and rejected.** If the bed's `no_vocals` stem still
+contains a ghost of its own vocal, then two vocal-led parts compete even when the pairing math says
+they are complementary — and "they are too similar" would be a bleed problem wearing a similarity
+description. So I measured it: band-limited to 300–5000 Hz, a median of **14 % of the bed's vocal
+band is a filtered copy of the vocal we removed** (chance floor 3.4 %), worst case 36 % `[measured,
+docs/separation-refinement.md]`. But **it does not explain any verdict**: the highest-bleed bed
+(rap-shook, slot 15) is matched by tricky-hell, which is the bed of two keeps *and* two rejects, and
+pixies-gigantic is the bed of keeper 003 at a higher bleed than rejected slot 12's bed. Bleed is a
+uniform quality tax on every render, not a discriminator. That makes it worth fixing (§2.10 is the
+same idea applied to level) and useless as a ranking dimension.
+
 **The caution, stated before it is needed:** ducking hides clutter, it does not create form. Slot 13
 may still fail with perfect ducking, and Chris already said to leave it behind and learn from it. So
 build ducking for the *next* batch, not as a retrofit to a rejected slot.
+
+### 2.11 Texture and articulation: why smooth strings fail
+
+Chris on slot 17 (Chacksfield × Rebirth of Slick), rejected: *"Sometimes really smooth strings
+like that are hard to find a groove to go with. Probably the more exotica style stuff can work
+better."*
+
+That is a claim about **attack**, and the naive reading of it — "sustained leads are bad" — is
+wrong, because the batch-4 keeper is a sustained brass fanfare. So I measured both readings.
+
+**First reading: timbre.** HPSS percussive energy share `[measured]` (Fitzgerald 2010 median-filter
+separation, librosa):
+
+| | perc_frac | corpus position |
+|---|---|---|
+| **chacksfield** (rejected) | **0.047** | **p5 — the least percussive lead in the whole verdict set, by a factor of two** |
+| muppets-rainbow (rejected) | 0.163 | p30 |
+| mansfield-fanfare (**kept**) | 0.144 | p30 |
+| esquivel-muchacha (kept) | 0.566 | p95 |
+
+His ear is exactly right about Chacksfield: it is at the bottom of the corpus. But the reading fails
+as a rule — Mansfield, a keeper, sits *below* two rejects, because a brass fanfare is sustained
+timbre with a sharp rhythmic identity. **`perc_frac` measures timbre, and what he is describing is
+rhythm.**
+
+**Second reading: does the record hit the grid?** Beat-synchronous onset energy — the share of
+onset energy landing within ±40 ms of a beat `[measured]`:
+
+| | keeps (8) | rejects (8) |
+|---|---|---|
+| on-beat onset energy | median **0.549**, range **0.479–0.721** | median 0.463, range 0.261–0.621 |
+| beat-synchronous contrast | median 2.94, range 2.03–4.38 | median 2.50, range 1.49–3.42 |
+
+**No keeper sits below 0.479. The corpus p25 is 0.436** — so the keeper floor and the corpus
+quartile nearly coincide, which means a floor can be set from the corpus rather than fitted to the
+verdicts. **Five of the eight rejects fall below the keeper floor**: 13 (0.261), 15 (0.406), 10
+(0.416), 17 (0.455), yekermo (0.471).
+Mansfield sits at **0.634** — the fanfare hits the grid, which is exactly why sustained timbre did
+not hurt it. That is the mechanism confirmed on the one case that discriminated between the two
+readings.
+
+**Why this is the right shape of dimension.** The lock gate aligns *beats*, but perceptual locking
+happens when the lead's own events land on them. A legato string pad can be perfectly beat-aligned
+and still float, because it has almost nothing to align. That is not a failure of tuning; it is a
+failure of **articulation**, and it is why the whole exotica pool behaves better than smooth-string
+easy listening: Esquivel and Denny are staccato. Chris's instinct about his own pool is measurable.
+
+```
+ARTICULATION(S) = on_beat_onset_energy(lead)     # asymmetric: it is a property of the lead
+floor           = corpus p25 (0.436 today)       # corpus-relative, so it does not go stale
+label           = low_articulation               # never a filter
+TEXTURE(S)      = perc_frac(lead)                # annotation, not a dimension — timbre ≠ rhythm
+```
+
+Asymmetric like notability (§2.8), and for the same reason: the bed's job is to be a groove, the
+lead's job is to play with it. A pairing with a low-articulation lead is **rendered and labelled**,
+not skipped — the label is what lets the ledger answer whether any of them ever survive.
+
+**Slot 17 is confounded, and that has to be said before the texture reading is trusted.** Its
+tempo distance is **90.84 ¢** — 3.7× the next worst pairing in the whole verdict set — which is far
+beyond the repitch limits (`_REPITCH_CENTS_VOCAL` 12 ¢, `_REPITCH_CENTS_BED` 25 ¢), so it could only
+be locked by a 5.3 % time-stretch. It also sits at **wheel distance 5**, the largest of any reject,
+against a keeper population that is entirely ≤2. So slot 17 has three available explanations —
+texture, key, and a large stretch — and **the verdict cannot separate them**. Chris's own account
+is the texture reading, and it is the one I would trust from him, but a single rejected render
+cannot arbitrate between three live causes. What it does establish is that Chacksfield is at corpus
+p5 on percussive content and below the keeper floor on articulation, which is a fact about the
+record independent of why the pairing failed.
+
+**Three rejects this does not explain, stated plainly.** Slot 12 (Muppets) has on-beat energy
+0.615, well inside the keeper range, and its stated failure was *"there just wasn't a good groove
+thing happening"* — the same complaint as slot 17 in different words, but not the same measurement.
+Siouxsie sits at 0.621, the highest articulation of any reject, and slot 09 at 0.496. So
+articulation explains five of eight rejects, and three remain unexplained by every measure in this
+document — which is the correct state for a dimension at n = 16.
+
+**Three measures that failed, kept so nobody rebuilds them `[measured]`:**
+
+| measure | result | why it failed |
+|---|---|---|
+| onset 10–90 % rise time | median 92.9 ms for 13 of 14 pairs | the 256-sample hop quantises rise time to 11.6 ms and the crude 10–90 % rule saturates — **the measurement is coarser than the effect, the same error as the 10 ms gate on a 20 ms grid** |
+| beat coverage (share of beats with a real onset) | keeps 0.847 vs rejects 0.861 | no separation, and Mansfield scores 0.20 while being a keeper |
+| onset rate | keeps 4.29/s vs rejects 4.66/s | backwards. Busy ≠ articulate: Dissevelt at 9.92 onsets/s is the busiest lead in the set and was rejected for band clash |
 
 ---
 
@@ -475,6 +588,23 @@ out in reality. The ratio pool is therefore a **hypothesis generator, not a verd
 candidate must be re-measured at render time with the sub-cent estimator W5 recommended, and the
 plan must record the *measured* detune, not the arithmetic from the DB. Until then, treat 0.04 ¢
 as "worth testing", never as "3:2".
+
+**And a feasibility ceiling W4 measured, which overrides the arithmetic `[measured]`.** A ratio
+render needs both sides to hold tempo across the whole excerpt, not just to average out right. W4
+checked all **93** lattice candidates against full-track grid steadiness on both sides: **20 hold**,
+and the tightest ratio among them is **5:4**. So the table above is a pool of arithmetic
+coincidences, and only about a fifth of it is renderable today. Read it accordingly:
+
+| ratio | arithmetic candidates | renderable today |
+|---|---|---|
+| 1:1 | — | yes, if both pass the lock gate |
+| 5:4 | in the 93 | **yes — the tightest ratio that holds** |
+| 4:3, 3:2, 5:3, 2:1 | in the 93 | only where both sides pass full-track steadiness; most do not |
+| anything above 2:1 | in the 93 | **unverified** — nobody has run it |
+
+The first pair-hold render is **slot 23: Hyman "Dick" × The Message, 5:4**, native tempos 1.04 ¢
+apart, coincidence every 2.384 s. That is the design's first real test, and it is at 5:4 rather than
+the 3:2 the candidate table leads with — because 5:4 is what the corpus actually allows.
 
 ### 3.4 What breaks at ratio ≠ 1:1
 
@@ -610,7 +740,7 @@ is better informed. So the success metric for a batch is not "keeps per batch" �
 
 | # | item | cost | why now |
 |---|---|---|---|
-| 1 | **Windowed lock gate** (16-beat residual, drift allowance) | hours | removes a gate that is tighter than its own measurement; unblocks the three rap beds `[measured]` |
+| 1 | **Loosen the lock gate to its measurement resolution** (10 ms on a 20 ms grid) | hours | the gate is half a quantisation step. The *windowed* replacement was tested and rejected by W4 — finer measurement made every track worse, so do not rebuild it (§2.7) |
 | 1b | **Band-level ducking, clock-quantised** (§2.10) | a week | the one fix Chris asked for by name, and the measured diagnosis of slot 13 is 18.5 dB of bass gap |
 | 2 | **Read the three unused dimensions** (`pulse`, `density`, `hf`) into the ranker | hours | already measured for all 96 tracks; the keepers spread across them |
 | 3 | **Ratio render, wired end to end** (`bed_ratio` + CLI + lattice-aware gate) | a day | field exists, never exercised; 16 % of the corpus sits on a lattice `[measured]` |
@@ -627,7 +757,7 @@ hears.
 
 ## 8. Honest limits
 
-- **15 pairings, 8 of them keeps.** No fit is defensible. Everything above is a hypothesis
+- **16 pairings, 8 of them keeps.** No fit is defensible. Everything above is a hypothesis
   generator, and the doc is designed so that the hypotheses are cheap to test.
 - **One bed produced three of the four rejects.** The taste corpus is less independent than its
   count suggests; effective n is closer to 4.
