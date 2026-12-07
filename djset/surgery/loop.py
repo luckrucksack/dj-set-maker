@@ -323,14 +323,18 @@ def run(
                 audio, source, cfg=config.stft, with_bands=False,
                 true_wanted=true_wanted, true_unwanted=true_unwanted,
             )
-            # Cumulative on purpose: against `source`, not `current`. Measuring each step
-            # against the previous one lets sub-cap damage compound without limit — measured
-            # end-to-end on `voc←barracuda`, where four rungs at -0.05, -1.79, -3.14 and
-            # -4.52 dB each passed a 3 dB cap individually and left the stem 4.52 dB down.
-            # The question the budget asks is always "how much of the original is gone", and
-            # the per-band scope is likewise read from the original mixture so the protection
-            # boundary cannot drift as the ladder gates.
-            violations = budget.violations(audio, source, unwanted, cfg=config.stft)
+            # Two clocks. Wanted-material harm is cumulative, against `source`: measuring
+            # each step against the previous one lets sub-cap damage compound without
+            # limit — measured end-to-end on `voc←barracuda`, where four rungs at -0.05,
+            # -1.79, -3.14 and -4.52 dB each passed a 3 dB cap individually and left the
+            # stem 4.52 dB down. The per-band scope is read from the original too, so the
+            # protection boundary cannot drift as the ladder gates. Removal depth is
+            # per-operation, against `current`, because that rule guards musical noise in
+            # the cut being made now — reading it cumulatively rejected a path that took
+            # 18 dB of bleed for 0.07 dB of level.
+            violations = budget.violations(
+                audio, source, unwanted, cfg=config.stft, previous=current
+            )
             accepted = score >= min_gain_db and not violations
             why = "keep" if accepted else ("harm" if violations else "no-gain")
 

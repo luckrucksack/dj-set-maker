@@ -284,11 +284,33 @@ class HarmBudget:
         *,
         cfg: StftConfig | None = None,
         n_bands: int = 24,
+        previous: np.ndarray | None = None,
     ) -> tuple[str, ...]:
+        """Which limits this step breaks.
+
+        Two clocks, deliberately, because the two questions have different answers:
+
+        * **Harm to wanted material is cumulative.** ``before`` is the *original* stem, so
+          total level loss, protected-band loss and per-band loss all answer "how much of
+          the record is gone", not "how much this step took". A per-step reading of these
+          lets sub-cap damage compound without limit: on a real pass-1 vocal, four rungs at
+          −0.05, −1.79, −3.14 and −4.52 dB each passed a 3 dB cap and the stem finished
+          4.52 dB down.
+        * **Removal depth is per-operation.** ``max_removed_db`` exists to keep spectral
+          subtraction's musical noise out of the result, and that risk belongs to the cut
+          being made now, against the state it is being made on (``previous``). Read
+          cumulatively it forbids the thing the ladder is for — a multi-rung path removing
+          18 dB of bleed was rejected as "removed −18.3 dB < −12.0 dB" even though it cost
+          0.07 dB of level. Caught by re-measuring the mechanism bench: six cases lost up to
+          7.5 dB of suppression for 0.01 dB of damage relief.
+
+        ``previous`` defaults to ``before``, which is the single-step case.
+        """
         cfg = cfg or StftConfig()
         edges = erb_bands(cfg, n_bands)
         bm = band_matrix(cfg, edges, normalise=False)
         a, b, u = _as2d(after), _as2d(before), _as2d(unwanted)
+        prev = _as2d(previous) if previous is not None else b
 
         def band_power(x: np.ndarray) -> np.ndarray:
             acc = np.zeros(bm.shape[1])
@@ -318,12 +340,14 @@ class HarmBudget:
             if worst < -self.max_band_loss_db:
                 problems.append(f"band loss {worst:+.1f} dB < -{self.max_band_loss_db} dB")
         touched = ~protected
-        if touched.any() and pb[touched].sum() > 0:
-            removed = _db(pa[touched].sum(), pb[touched].sum())
-            if removed < self.max_removed_db:
-                problems.append(
-                    f"removed {removed:+.1f} dB < {self.max_removed_db} dB"
-                )
+        if touched.any():
+            p_prev = band_power(prev)
+            if p_prev[touched].sum() > 0:
+                removed = _db(pa[touched].sum(), p_prev[touched].sum())
+                if removed < self.max_removed_db:
+                    problems.append(
+                        f"removed {removed:+.1f} dB < {self.max_removed_db} dB"
+                    )
         return tuple(problems)
 
     def ok(
@@ -333,8 +357,9 @@ class HarmBudget:
         unwanted: np.ndarray,
         *,
         cfg: StftConfig | None = None,
+        previous: np.ndarray | None = None,
     ) -> bool:
-        return not self.violations(after, before, unwanted, cfg=cfg)
+        return not self.violations(after, before, unwanted, cfg=cfg, previous=previous)
 
 
 @dataclass(frozen=True)
