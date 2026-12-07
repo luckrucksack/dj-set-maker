@@ -57,7 +57,8 @@ maximum difference. `--shifts 0` is byte-identical across runs.
 passes it explicitly, and `bench/surgery_eval.py` calls
 `apply_model(..., shifts=0, split=True, overlap=0.25)` for the same reason.
 
-**Cache provenance.** The 40 cached stem sets under `~/Music/djset-mashups/stems/htdemucs`
+**Cache provenance.** The cached stem sets under `~/Music/djset-mashups/stems/htdemucs` (41 at
+last count)
 were separated under the default `--shifts 1`. They remain usable as-is, because a render
 consumes the cached files and those are fixed bytes — determinism is a property of the file,
 not of how it was made. But they are *not reproducible*: re-separating the same source
@@ -137,6 +138,40 @@ the stem further down than the cap, and the scope may not be re-read mid-ladder.
 The general lesson, which is why it took a bench rather than a review: **a per-step invariant
 is not a path invariant.** Every rung was individually correct.
 
+**And the fix for that was itself wrong in scope, which is the more useful half of the story.**
+Putting the whole budget on the original stem also put *removal depth* there, and
+`max_removed_db` guards something different: musical noise in the cut being made now. Read
+cumulatively it rejects the thing the ladder exists for — one case was refused for
+"removed −18.3 dB < −12.0 dB" while costing 0.07 dB of level. Re-measuring the mechanism bench
+showed the price: six cases lost up to 7.5 dB of suppression for 0.01 dB of damage relief.
+`voc←rap-rebirth g=0.05` fell from +22.4 dB to +14.9 dB for a 0.01 dB level change.
+
+So the budget now runs **two clocks**, and which rule sits on which follows from what it
+protects:
+
+| rule | clock | measured against |
+|---|---|---|
+| total level loss | cumulative | the original stem |
+| protected-band loss, per-band loss | cumulative | the original stem |
+| removal depth (`max_removed_db`) | per operation | this rung's input |
+
+Re-measured, 12 cases at 10 s:
+
+| budget | median | max | worst level |
+|---|---|---|---|
+| per-step everything (original) | +20.1 | +27.1 | −1.54 |
+| cumulative everything (over-corrected) | +13.5 | +20.2 | −1.21 |
+| **two clocks** | **+17.6** | **+27.1** | **−1.31** |
+
+Five of the six over-penalised cases returned to full suppression. The sixth,
+`voc←barracuda g=0.12`, did not, and should not: its cumulative damage was genuinely past the
+cap. That is the fix working — a rule that only ever reduces numbers is as suspect as one that
+only ever raises them.
+
+The pair of lessons is one lesson twice: **a per-step invariant is not a path invariant, and a
+path invariant is not a per-step invariant.** A budget needs one of each, and the assignment is
+decided by what the rule is protecting, not by which is easier to write.
+
 ### Measurement, and three estimators that failed
 
 The ship number needs ground truth, which a real track does not have. Three attempts:
@@ -170,18 +205,26 @@ rather than discarding it.
 bleed before  −16.9 dB   (−12.3 dB over chance floor)
 bleed after   −23.2 dB
 suppressed     +6.30 dB
-wanted level   −0.25 dB, worst band −0.3 dB
+wanted level   −0.25 dB, removed −18.4 dB, worst band −2.6 dB
 ```
 
 | rung | method | setting | score | margin | level | verdict |
 |---|---|---|---|---|---|---|
 | 1 | wiener | strong | +3.32 | −20.3 | −0.21 | **keep** |
 | 2 | bin | depth=0.90 | +1.19 | −21.5 | −0.23 | **keep** |
-| 3 | band | band=1.00 | +5.97 | −27.4 | −21.11 | harm |
-| 4 | band | band=0.70 | +1.24 | −22.7 | −9.05 | harm |
-| 5 | band | band=0.40 | +1.09 | −22.5 | −4.18 | harm |
+| 3 | band | band=1.00 | +6.98 | −28.4 | −15.18 | harm |
+| 4 | band | band=0.70 | +1.51 | −23.0 | −7.69 | harm |
+| 5 | band | band=0.40 | +1.17 | −22.6 | −3.71 | harm |
 | 6 | iter | depth=0.90 | +1.03 | −22.5 | −0.24 | **keep** |
 | 7 | mid_side | mid+0.5 | +0.76 | −23.2 | −0.25 | **keep** |
+
+> **Re-measured after the `spectral_delta_db` fix** (W4's A/B, `5d1db38`). That function
+> summed the whole power array before the log, so every band reported the same delta and
+> `worst band` was really just the total — this table's worst-band figure said −0.3 dB when
+> the true worst band is −2.6 dB. The fix is per-band. The accepted rungs, the path and the
+> final level are unchanged, because the harm budget never used that function. Rejected-rung
+> figures also move with `--bands`, since `band=1.00` selects a different frequency range at
+> 16 bands than at 24; the numbers above are the 24-band default.
 
 Path: `wiener → bin → iter → mid_side`. Four different decision shapes stacked, one family
 rejected with numbers, total cost 0.25 dB of the wanted stem.
@@ -197,33 +240,48 @@ each. This is the *easy* case (a scaled copy is what a dominance mask is built t
 a good number here is necessary, not sufficient.
 
 ```
-suppressed: median +20.1 dB, min -0.0, max +27.1 over 12 cases
-wanted level: worst -1.54 dB over 12 cases
+suppressed: median +17.6 dB, min -0.0, max +27.1 over 12 cases
+wanted level: worst -1.31 dB over 12 cases
 ```
 
-| case | before | after | suppressed | level |
-|---|---|---|---|---|
-| voc←rap-rebirth g=0.05 | −18.6 | −41.0 | **+22.4** | −0.07 |
-| voc←rap-rebirth g=0.12 | −11.3 | −38.4 | **+27.1** | −0.35 |
-| voc←rap-rebirth g=0.25 | −5.9 | −29.3 | **+23.5** | −1.31 |
-| voc←barracuda g=0.05 | −13.5 | −33.7 | **+20.2** | −0.37 |
-| voc←barracuda g=0.12 | −6.7 | −30.8 | **+24.0** | −1.54 |
-| voc←barracuda g=0.25 | −2.7 | −3.4 | +0.7 | −0.79 |
-| voc←blondie-tide ×3 | −0.0 | −0.0 | +0.0 | +0.00 |
-| voc←massiveattack-angel g=0.05 | −23.5 | −36.3 | **+12.8** | −0.06 |
-| voc←massiveattack-angel g=0.12 | −16.0 | −35.9 | **+20.0** | −0.18 |
-| voc←massiveattack-angel g=0.25 | −10.0 | −33.3 | **+23.3** | −0.60 |
+| case | before | after | suppressed | level | worst band |
+|---|---|---|---|---|---|
+| voc←rap-rebirth g=0.05 | −18.6 | −41.0 | **+22.4** | −0.07 | −33.9 |
+| voc←rap-rebirth g=0.12 | −11.3 | −38.4 | **+27.1** | −0.35 | −58.6 |
+| voc←rap-rebirth g=0.25 | −5.9 | −29.3 | **+23.5** | −1.31 | −24.6 |
+| voc←barracuda g=0.05 | −13.5 | −33.7 | **+20.2** | −0.37 | −27.6 |
+| voc←barracuda g=0.12 | −6.7 | −22.0 | **+15.3** | −1.15 | −17.6 |
+| voc←barracuda g=0.25 | −2.7 | −3.4 | +0.7 | −0.79 | −1.7 |
+| voc←blondie-tide ×3 | −0.0 | −0.0 | +0.0 | +0.00 | +0.0 |
+| voc←massiveattack-angel g=0.05 | −23.5 | −36.3 | **+12.8** | −0.06 | −19.9 |
+| voc←massiveattack-angel g=0.12 | −16.0 | −35.9 | **+20.0** | −0.18 | −36.5 |
+| voc←massiveattack-angel g=0.25 | −10.0 | −33.3 | **+23.3** | −0.60 | −48.1 |
 
 Eight of twelve cases clear +12 dB, and the eight that do are the eight where the
 contaminant was quieter than the target. The three `blondie-tide` cases return **+0.0 and an
 untouched stem** — that is the total-loss cap refusing to work, and it is the right answer:
 there the contaminant is louder than the target, so every method that removed the bleed also
 gutted the stem. Before the cap these three were *accepted* at −14.35 dB of level for
-+3.1 dB of bleed; the worst level damage in the whole bench fell from −14.35 dB to −1.54 dB.
++3.1 dB of bleed; the worst level damage in the whole bench fell from −14.35 dB to −1.31 dB.
 A method that cannot help now says so instead of quietly ruining the track.
+
+**A caveat on the `worst band` column, because it is easy to read backwards.** These are
+per-band deltas across *every* band, and the most negative one is usually the band being
+cleaned, not damage — −58.6 dB in row 2 is the contaminant's own band being removed, which is
+the job. A large negative number here means "this band was unwanted and is now gone". The
+harm-relevant reading is the band loss *within wanted-dominant bands*, which the harm budget
+computes and reports only when it is violated, and which W4's vocal-active/silent split in §7
+isolates properly for beds. Read this column as a profile, never as a damage score.
 
 `voc←barracuda g=0.25` at +0.7 dB is the honest weak spot: the contaminant is nearly as loud
 as the target, and the ladder settles on the gentlest mask rather than risk the budget.
+
+> **`voc←barracuda g=0.12` changed when the budget grew two clocks.** It read +24.0 dB for
+> −1.54 dB; it now reads **+15.3 dB for −1.15 dB**. That is the one case in this bench whose
+> cumulative damage was genuinely past the cap — four rungs each under it, 1.54 dB together
+> over it — so the last rung is now refused. Five other cases lost suppression in an
+> over-corrected version of the same fix and got it back when removal depth was put back on
+> the per-step clock; this one did not, and should not.
 
 ### End-to-end bench — real demucs pass 1, real ground truth
 
@@ -261,6 +319,48 @@ cap fix below, took +11.8 dB for −4.52 dB of the wanted stem. After the fix it
 broke the cap is gone. That is the budget doing its job — the bigger number was not the better
 result.
 
+### Corpus sweep — all 41 stem sets, reference-free
+
+The distribution, as opposed to the four pairings that got picked. Every stem set in the
+cache, full 30 s, whole ladder, wanted = the bed and unwanted = the vocal stem:
+
+```
+41 stem sets:  37 measured, 4 refused (no usable reference), 0 errored
+
+suppressed:  median +8.7 dB, min +4.6, max +12.4
+wanted level: worst -0.89 dB, median -0.31 dB
+over the 3 dB cap: none
+did nothing (<0.5 dB): none
+```
+
+The refusal set is exactly the four from the floor analysis — `rap-shook`, `floyd-days`,
+`mulatu-yekermo`, `neworder-blue-monday` — so the guard's boundary is stable as the corpus
+grows rather than tuned to the sample that set it.
+
+| | stem | suppressed | level | worst band |
+|---|---|---|---|---|
+| best | `b52-rocklobster`, `devo-whip-it` | +12.4 | −0.17, −0.19 | −0.50, −0.82 |
+| | `muppets-rainbow` | +12.0 | −0.41 | −1.34 |
+| worst | `cocteau-carolyn` | +4.6 | −0.44 | −2.10 |
+| | `cure-a-forest`, `tomtom-genius`, `rap-rebirth` | +6.2 … +6.3 | −0.11 … −0.41 | −2.0 … −2.9 |
+
+Two things this establishes that no single track could. **The ladder never does nothing** —
+every measurable stem improved, which is the property that makes it safe to leave on rather
+than hand-tune per track. And **the spread is narrow**: +4.6 to +12.4 dB across 37 records,
+with the same path chosen almost everywhere (two variants, differing only in whether the
+`mid_side` rung was kept). The corpus is not asking for per-track parameters.
+
+**Read the suppression column as a margin delta, not as bleed dB.** There is no ground truth
+here — these are pass-1 stems, so the reference-free margin is the only thing available, and
+it is a different metric from the end-to-end gate's +7.3 dB median. The two are consistent in
+sign and rough size; they are not the same number and this table does not claim to be.
+
+**The `--seconds` flag changes the guard's verdict, which is worth knowing.** Truncating to 3 s
+refuses `b52-rocklobster` (ref −59.4 dB) and at 30 s it measures +12.4 dB: the first three
+seconds of that record are instrumental. The floor is a property of the excerpt it is measured
+on, so a short excerpt can refuse a stem that a longer one accepts. Any sweep that truncates
+must say so, and this one uses the full length.
+
 ### `rap-shook` — the finding that changed the module
 
 `rap-shook/vocals.wav` in the cache is **−77.8 dBFS** with a −41.8 dBFS peak. Against it the
@@ -292,7 +392,7 @@ Consequences:
 
 ### The floor, and why it moved
 
-The first floor was −40 dB, picked by eye. Measuring all 40 stem sets with the statistic the
+The first floor was −40 dB, picked by eye. Measuring every stem set in the cache with the statistic the
 guard actually uses (the reference's 300–5000 Hz energy against the bed's — level-invariant,
 so a quiet vocal in a quiet bed reads the same as a loud one in a loud bed) shows a cleanly
 bimodal population:
@@ -333,9 +433,10 @@ that stem is quiet because the separator failed on it, that is a separator probl
 ## 6. What is done and what is not
 
 **Done:** `spectral`, `residue`, `gate`, `wiener`, `bleed`, `measure`, `loop`, `__main__`,
-`bench/surgery_eval.py`; 36 unit tests green; the mechanism bench, the end-to-end ship gate
-and the full 40-stem corpus sweep measured; the determinism rule and the reference floor both
-recorded with their evidence; W8's withdrawn figure corrected at source.
+`bench/surgery_eval.py`, `bench/surgery_sweep.py`; 44 unit tests green; the mechanism bench, the
+end-to-end ship gate, and the full 41-stem corpus sweep all measured; the determinism rule and
+the reference floor recorded with their evidence; W8's withdrawn figure corrected at source and
+W4's `spectral_delta_db` fix re-measured through.
 
 **Not done, in the order it matters:**
 
@@ -351,12 +452,15 @@ recorded with their evidence; W8's withdrawn figure corrected at source.
    the ceiling. The end-to-end bench shows where it would matter: `voc←blondie-tide` starts at
    −17.5 dB of real bleed, the worst of the eight, and no amount of masking changes what pass
    1 handed us.
-4. **Wired into `build.py` by W4** (`de6336c`), not by this workstream. That integration is
-   W4's to verify; the numbers in this document describe the module, not the render path.
-5. **The corpus sweep is a bleed measurement, not a suppression measurement.** All 40 stems
-   were measured for bleed; the ladder was run end-to-end on four pairings and in mechanism
-   form on four more. A full suppression sweep across all 40 would be the next measurement, and
-   it is a ~20 minute run, not a research problem.
+4. **Six stems carry a band deeper than −3 dB** (worst `scala-creep` at −7.54 dB), and the
+   sweep cannot say whether that band was unwanted or damage, because it has no ground truth.
+   The dominance-scoped budget says those bands were unwanted-dominant, and W4's §7
+   vocal-active/silent split is the instrument that would check it on real material. Until
+   that check exists, "no band worse than −3 dB" is an assertion, not a measurement.
+5. **Wired into `build.py` by W4** (`de6336c`), not by this workstream, and §7 records W4's A/B
+   verdict on where the ladder pays: the `wiener` rung alone for a bed, the full ladder when
+   the wanted stem is silence. That scoping came from measuring this module, not from
+   argument, and it is the ladder's own rule applied to the ladder.
 
 ---
 

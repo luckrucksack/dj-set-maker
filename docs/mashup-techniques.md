@@ -142,7 +142,8 @@ which applies a random time shift and averages — measured on `air-kelly`, two 
 2.6 M samples with a 12 % maximum difference. `--shifts 0` is byte-identical across runs.
 Renders are byte-identical by contract, so a stochastic separator inside the pipeline is a bug.
 
-The 40 stem sets cached under `~/Music/djset-mashups/stems/htdemucs` were made under the old
+The stem sets cached under `~/Music/djset-mashups/stems/htdemucs` (41 as of the last sweep —
+the cache grows) were made under the old
 default `--shifts 1`. They stay usable as-is — a render consumes the cached files, and those
 are fixed bytes, so determinism is a property of the file rather than of how it was made — but
 they are **not reproducible**: re-separating the same source today would not reproduce them.
