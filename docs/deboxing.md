@@ -1,5 +1,14 @@
 # De-boxing: removing what the first separation pass left behind
 
+> **SUPERSEDED — the subtraction this page describes no longer ships.** `subtract_ghost` was
+> A/B'd against `djset.surgery` and deleted: measured full-band it removed 0.22 dB of ghost
+> against surgery's 1.10 dB, for the same damage to the bed, because its 300–5000 Hz band limit
+> meant the vocal's fundamental and sibilance were never touched at all. The numbers and the
+> reasoning are in `docs/surgery.md` §7. What survives from this page is the *measurement*
+> (`band_bleed`, still band-limited for exactly the reason §1 gives) and the design lessons
+> below — read them as why the measurement looks the way it does, not as a description of the
+> engine. Beds are cleaned with `run(..., ladder=wiener_only)` now.
+
 "Boxy" is the ear's word for a bed that is carrying a ghost. The stem model removes most of a
 vocal but leaves a filtered copy of it in the instrumental — measured across the corpus at a
 median −16.9 dB re the instrumental's vocal band against a −29.5 dB chance floor, so on a
@@ -118,3 +127,42 @@ clean, rep = subtract_ghost(bed_mono, vocal_mono, sr)  # strength, cap, band all
 De-box the bed **before** stretching it, and report `removed_db` next to `bed_band_drop_db` — the
 first is the benefit, the second is what it cost. A removal that drops the band by several dB is
 not a de-box, it is a filter sweep.
+
+## 5. The reference has to be loud enough to fit
+
+A bleed number is a fit of the bed against the vocal stem. If that stem is silent — an
+instrumental opening, a track with no singing — there is no ghost to find, and the estimator
+returns whatever the noise does. Checked across the 41 cached stem sets, five sit below the
+−30 dBFS reference floor (`djset.surgery.bleed.MIN_REFERENCE_DB`):
+
+| stem | vocal RMS | vocal peak | active share | bed RMS |
+|---|---|---|---|---|
+| floyd-days | −84.2 dBFS | −63.9 | 1.000 | −24.5 |
+| rap-shook | −77.8 dBFS | −41.8 | 1.000 | −12.1 |
+| mulatu-yekermo | −68.0 dBFS | −36.8 | 0.262 | −16.5 |
+| neworder-blue-monday | −43.9 dBFS | −16.1 | 0.067 | −14.9 |
+| rap-rebirth | −30.4 dBFS | −9.8 | 0.853 | −16.8 |
+
+The `active share` column is itself a warning: it reads 1.000 on the two silent stems, because
+every 50 ms frame of a noise floor sits within 30 dB of the loudest frame of that same noise
+floor. An activity gate cannot rescue a silent reference — it reports the whole stem as singing.
+Only the level floor catches it.
+
+
+W11 found these same four-in-corpus stems producing the **worst** bleed numbers in the corpus
+(−8.3 to −15.6 dB) against a true range of −25.6 to −11.4 (median −17.3). Fitting silence is
+not a small error: it looks like the most contaminated bed in the set, which is exactly
+backwards. `band_bleed` now raises `SilentReferenceError` below the floor instead of returning a
+number, so the artifact cannot be produced and then disowned — the same reason
+`djset.surgery` refuses those stems rather than subtracting noise.
+
+**What this changes in what was published:** nothing. Every de-box number this project has
+quoted — the three in §3, the ones in `ROUND6.md`, and the A/B in `docs/surgery.md` §7 — was
+measured against one of four references, all above the floor: `rap-cantaloop` (vocal RMS
+−24.1 dBFS), `rap-message` (−23.9), `rap-gthang` (−23.0), `muppets-rainbow` (−25.3). The invalid
+corpus rows live in W11's separation sweep and are already corrected at source in
+`docs/separation-refinement.md` §2.
+
+`mulatu-yekermo` is worth flagging separately because it is in this project's own line: it is
+MUPP-BRK's lead (slot 38), and as a *lead* a quiet vocal stem is irrelevant — nothing is fitted
+against it. It must not be used as a **reference** for a bleed measurement on that bed.
