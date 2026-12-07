@@ -201,7 +201,8 @@ wanted level: worst -1.54 dB over 12 cases
 | voc←massiveattack-angel g=0.12 | −16.0 | −35.9 | **+20.0** | −0.18 |
 | voc←massiveattack-angel g=0.25 | −10.0 | −33.3 | **+23.3** | −0.60 |
 
-Nine of twelve cases clear +12 dB. The three `blondie-tide` cases return **+0.0 and an
+Eight of twelve cases clear +12 dB, and the eight that do are the eight where the
+contaminant was quieter than the target. The three `blondie-tide` cases return **+0.0 and an
 untouched stem** — that is the total-loss cap refusing to work, and it is the right answer:
 there the contaminant is louder than the target, so every method that removed the bleed also
 gutted the stem. Before the cap these three were *accepted* at −14.35 dB of level for
