@@ -40,17 +40,27 @@ def fixtures_dir() -> Path:
     The WAV fixtures are synthesised, not committed: AGENTS.md forbids committing audio, and a
     suite that only runs on the machine where the files happened to be left behind is not a
     suite. `make_fixtures` is deterministic, so a fresh clone produces the same samples.
+
+    The guard names the *derived* encodings too, not just the WAVs. Checking only for
+    `prog_am_120.wav` meant a tree that had the WAVs but not the mp3/m4a/flac never rebuilt
+    them, and four tests failed with `FileNotFoundError` in names that never mention fixtures.
     """
     import subprocess
     import sys
 
     path = Path(__file__).resolve().parent / "fixtures"
-    if not (path / "prog_am_120.wav").exists():
-        subprocess.run(
+    required = ["prog_am_120.wav", "click128.mp3", "click128.m4a", "a_minor.flac"]
+    if not all((path / name).exists() for name in required):
+        proc = subprocess.run(
             [sys.executable, str(Path(__file__).resolve().parent / "make_fixtures.py")],
-            check=True,
             capture_output=True,
+            text=True,
         )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                "building the audio fixtures failed, so the suite cannot run:\n"
+                f"{proc.stdout}\n{proc.stderr}"
+            )
     return path
 
 
