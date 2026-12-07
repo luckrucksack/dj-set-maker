@@ -136,6 +136,22 @@ ceiling:
 | MDX-Net family (UVR) | vocals / instrumental | widely used, licence varies per weight file |
 | DrumSep | kick, snare, toms, hats, ride, cymbals | the only one that actually isolates *percussion parts*, which is what he asked for |
 
+**Determinism rule, and it is a flag not a preference.** Every separation runs with
+`--shifts 0` (equivalently `apply_model(..., shifts=0)`). Demucs defaults to `--shifts 1`,
+which applies a random time shift and averages — measured on `air-kelly`, two runs differed in
+2.6 M samples with a 12 % maximum difference. `--shifts 0` is byte-identical across runs.
+Renders are byte-identical by contract, so a stochastic separator inside the pipeline is a bug.
+
+The 40 stem sets cached under `~/Music/djset-mashups/stems/htdemucs` were made under the old
+default `--shifts 1`. They stay usable as-is — a render consumes the cached files, and those
+are fixed bytes, so determinism is a property of the file rather than of how it was made — but
+they are **not reproducible**: re-separating the same source today would not reproduce them.
+Re-separation is therefore a deterministic-flag operation, and deterministic output belongs in
+`stems/htdemucs-shifts0/`. Measured on `rap-shook`, the two directories differ in 99.5 % of
+samples on the bed (correlation 0.9999, max sample difference 0.05) while agreeing to 0.1 dB on
+RMS: the same music, different bytes. Details and the bleed consequences are in
+`docs/surgery.md`.
+
 **Licence warning, and it is a hard gate for this repo.** The project is MIT-clean and must stay
 that way. Several of the strongest weight files are non-commercial, research-only, or
 unlicensed. Before any of these ships, its weights need the audit in the

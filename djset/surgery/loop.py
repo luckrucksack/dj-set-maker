@@ -64,7 +64,7 @@ from typing import Callable
 
 import numpy as np
 
-from .bleed import bleed_margin, is_measurable
+from .bleed import MIN_REFERENCE_DB, bleed_margin, reference_level_db
 from .gate import GateConfig, SuppressionResult, build_gain, suppress
 from .measure import HarmBudget, StemNumbers, evaluate
 from .wiener import WienerConfig, subtract
@@ -247,7 +247,8 @@ def run(
         unwanted = unwanted[:, None]
     ground_truth = true_wanted is not None and true_unwanted is not None
 
-    if not ground_truth and not is_measurable(source, unwanted, cfg=config.stft):
+    ref_db = reference_level_db(source, unwanted, cfg=config.stft)
+    if not ground_truth and ref_db < MIN_REFERENCE_DB:
         # Measured need: rap-shook's vocal stem is −77.8 dBFS, and against it the fit
         # reported −8.3 dB of bleed with a 20 dB margin over chance, then subtracted noise
         # from a clean bed. Nothing here is measurable, so nothing here is attempted.
@@ -257,7 +258,7 @@ def run(
                 Rung(
                     rung=1,
                     method="guard",
-                    setting="reference",
+                    setting=f"ref {ref_db:.1f} dB < floor {MIN_REFERENCE_DB:.0f} dB",
                     score_db=0.0,
                     level_delta_db=0.0,
                     removed_db=0.0,
@@ -322,7 +323,14 @@ def run(
                 audio, source, cfg=config.stft, with_bands=False,
                 true_wanted=true_wanted, true_unwanted=true_unwanted,
             )
-            violations = budget.violations(audio, current, unwanted, cfg=config.stft)
+            # Cumulative on purpose: against `source`, not `current`. Measuring each step
+            # against the previous one lets sub-cap damage compound without limit — measured
+            # end-to-end on `voc←barracuda`, where four rungs at -0.05, -1.79, -3.14 and
+            # -4.52 dB each passed a 3 dB cap individually and left the stem 4.52 dB down.
+            # The question the budget asks is always "how much of the original is gone", and
+            # the per-band scope is likewise read from the original mixture so the protection
+            # boundary cannot drift as the ladder gates.
+            violations = budget.violations(audio, source, unwanted, cfg=config.stft)
             accepted = score >= min_gain_db and not violations
             why = "keep" if accepted else ("harm" if violations else "no-gain")
 
