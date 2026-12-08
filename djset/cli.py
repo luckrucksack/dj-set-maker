@@ -457,6 +457,12 @@ def _build_parser() -> _DjsetArgumentParser:
         help="Read 'ARTIST - TRACK' lines (tab or ' - ' separated) and fetch exactly those",
     )
     lib_fetch.add_argument(
+        "--refetch-missing", action="store_true",
+        help="Re-fetch exactly the tracks whose audio is gone but whose sidecar survived "
+        "(the reconcile's missing list, matched on the sidecar's own artist and track; "
+        "capped by --top)",
+    )
+    lib_fetch.add_argument(
         "--retry-known", action="store_true",
         help="Ask again about rows already recorded as absent or ambiguous",
     )
@@ -541,6 +547,18 @@ def _build_parser() -> _DjsetArgumentParser:
     )
     _lib_common(lib_status)
     lib_status.set_defaults(command_name="library status")
+
+    lib_verify = library_sub.add_parser(
+        "verify", parents=[common],
+        help="Check every store against the filesystem: does it still describe audio that exists?",
+    )
+    _lib_common(lib_verify)
+    lib_verify.add_argument(
+        "--mark-missing", action="store_true",
+        help="Stamp missing_at/missing_since on the rows that name absent files (never deletes "
+        "a row: the row is the evidence the audio existed)",
+    )
+    lib_verify.set_defaults(command_name="library verify")
 
     return parser
 
@@ -1792,6 +1810,65 @@ def _cmd_library_sidecar(args: argparse.Namespace):
     return 0, _SCHEMA_VERSION, {"written": written, "dir": str(lib.sidecars)}, [], [], human
 
 
+def _cmd_library_verify(args: argparse.Namespace):
+    """Reconcile every store against the filesystem, and be loud when they disagree."""
+    from djset.library import verify as libverify
+
+    lib = _library_paths(args)
+    report = libverify.verify(lib, include_absent=True)
+    marked: dict[str, int] = {}
+    if getattr(args, "mark_missing", False):
+        absent = [asset.path for asset in report.missing_assets()]
+        marked = libverify.mark_missing(lib, absent)
+        # Re-read rather than adjust the numbers: the report after the write is the truth.
+        report = libverify.verify(lib, include_absent=True)
+
+    human = [f"verify: {len(report.stores)} store(s), {report.rows:,} row(s)"]
+    for store in report.stores:
+        if store.error:
+            human.append(f"  {store.label:<14} {store.error}")
+            continue
+        human.append(
+            f"  {store.label:<14} {store.rows:>5,} row(s)  {store.present:>5,} present  "
+            f"{len(store.missing):>5,} missing  "
+            f"({store.unmarked:,} unmarked, {store.sidecar_evidence:,} with sidecar)"
+        )
+    if report.missing:
+        human.append(
+            f"  missing        {report.missing:,} of {report.rows:,} row(s) name a file that is "
+            f"not on disk"
+        )
+        if report.reacquired:
+            human.append(
+                f"  re-acquired    {report.reacquired:,} of those have their track back under a "
+                "new path: the row stays marked (that file is still gone), the collection is whole"
+            )
+        if report.sidecar_evidence:
+            human.append(
+                f"  evidence       {report.sidecar_evidence:,} of those keep their sidecar: the "
+                "provenance outlived the audio, so this is a re-fetch, not a loss"
+            )
+        shown = 0
+        for store in report.stores:
+            for asset in store.missing:
+                if shown >= 10:
+                    break
+                name = Path(asset.path).name
+                human.append(f"    - {name}" + ("" if asset.sidecar else "   (no sidecar)"))
+                shown += 1
+        if report.missing > shown:
+            human.append(f"    … and {report.missing - shown:,} more (--json)")
+    else:
+        human.append("  ok             every row names a file that exists")
+    if marked:
+        human.append(
+            "  marked         " + ", ".join(f"{k}: {v:,}" for k, v in marked.items())
+            + " row(s) stamped missing (no row deleted)"
+        )
+    code = 0 if report.ok else 1
+    return code, _SCHEMA_VERSION, report.as_dict(), [], [], human
+
+
 def _cmd_library_status(args: argparse.Namespace):
     from djset.library import status as libstatus
 
@@ -2017,7 +2094,13 @@ def _cmd_library_fetch(args: argparse.Namespace):
     lib = _library_paths(args)
 
     if args.prune_previews:
-        pruned = libfetch.prune_previews(lib, dry_run=bool(args.dry_run))
+        conn = catalog.open_catalog(lib)
+        try:
+            pruned = libfetch.prune_previews(
+                lib, dry_run=bool(args.dry_run), conn=None if args.dry_run else conn
+            )
+        finally:
+            conn.close()
         data = pruned.as_dict()
         human = [
             f"prune: {pruned.files:,} preview file(s), {pruned.bytes / 1e6:.1f} MB "
@@ -2026,6 +2109,11 @@ def _cmd_library_fetch(args: argparse.Namespace):
             f"  dir          {pruned.directory}",
             "  kept: every sidecar, every catalog row, every feature, the acquisition list",
         ]
+        if pruned.marked:
+            human.append(
+                "  marked       " + ", ".join(f"{k}: {v:,}" for k, v in pruned.marked.items())
+                + " row(s) stamped missing (no row deleted)"
+            )
         if pruned.held:
             human.append(f"  held by      {pruned.held.get('held_by', 'another process')} "
                          f"({pruned.held.get('reason', 'no reason given')}) — this is a dry run; "
@@ -2044,6 +2132,24 @@ def _cmd_library_fetch(args: argparse.Namespace):
     try:
         owned = libacquire.owned_pairs(conn)
         named = [_named_entry(spec) for spec in args.track or []]
+        if getattr(args, "refetch_missing", False):
+            # The evidence outlives the audio: the sidecar still names the artist and the track,
+            # so a pruned cache is a re-fetch and not a loss. Matching on the sidecar rather than
+            # on the old filename is the difference between recovering the track and guessing.
+            from djset.library import verify as libverify
+
+            seen = {(entry.artist.lower(), entry.track.lower()) for entry in named}
+            missing = libverify.verify(lib, include_absent=True).missing_assets()
+            if args.top:
+                missing = missing[: args.top]
+            for asset in missing:
+                if not (asset.artist and asset.track):
+                    continue
+                key = (asset.artist.lower(), asset.track.lower())
+                if key in seen:
+                    continue
+                seen.add(key)
+                named.append(_named_entry(f"{asset.artist} - {asset.track}"))
         if args.from_file:
             named.extend(
                 _named_entry(line)
@@ -2223,6 +2329,8 @@ def _dispatch(
         return _cmd_library_sidecar(args)
     if cmd == "library status":
         return _cmd_library_status(args)
+    if cmd == "library verify":
+        return _cmd_library_verify(args)
     if cmd == "library acquire":
         return _cmd_library_acquire(args)
     if cmd == "library fetch":

@@ -31,6 +31,7 @@ from typing import Any, cast
 
 from djset.cli import main
 from djset.errors import LibraryError
+from djset.library import verify as libverify
 from djset.lastfm.records import Scrobble
 from djset.library import (
     acoustid,
@@ -1162,6 +1163,75 @@ def test_a_pruned_preview_keeps_its_row_its_features_and_its_place_in_the_list(c
     ).fetchone()
     assert (stored["bpm"], stored["camelot"]) == (123.4, "8A"), "the features stay"
     assert acquire.owned_pairs(connection) == owned_before, "the list is unchanged"
+
+
+def test_verify_names_the_rows_whose_audio_is_gone_and_writes_nothing(conn) -> None:
+    """The reconcile is a detector: it reports, and it does not quietly repair the count."""
+    connection, lib = conn
+    http = _fake_itunes(connection, {"walter": [_itunes_hit("Walter Wanderley", "Baia", track_id=7)]})
+    libfetch.fetch([_entry("Walter Wanderley", "Baia", plays=89)], lib, http)
+    scan.scan(connection, libfetch.previews_dir(lib), jobs=1)
+    audio = next(libfetch.previews_dir(lib).glob("*.m4a"))
+    audio.unlink()  # something outside this project deleted the audio
+
+    report = libverify.verify(lib, include_absent=True)
+    assert not report.ok
+    assert report.missing == 1
+    store = next(s for s in report.stores if s.label == "catalog")
+    assert (store.rows, store.present, store.unmarked) == (1, 0, 1)
+    asset = store.missing[0]
+    assert asset.sidecar and asset.artist == "Walter Wanderley" and asset.track == "Baia"
+    assert asset.preview_url, "the sidecar keeps the URL a re-fetch needs"
+
+    # Read-only: the row still says nothing about being gone until someone deliberately stamps it.
+    row = connection.execute("SELECT missing_at FROM file").fetchone()
+    assert row["missing_at"] is None
+
+    assert libverify.mark_missing(lib, [asset.path]) == {"catalog": 1}
+    after = libverify.verify(lib, include_absent=True)
+    assert next(s for s in after.stores if s.label == "catalog").unmarked == 0
+    assert after.missing == 1, "a marked row is still a missing row, not a healthy one"
+
+
+def test_a_prune_stamps_the_rows_it_orphans(conn) -> None:
+    """Deleting the audio and leaving the store looking healthy is the defect; this closes it."""
+    connection, lib = conn
+    http = _fake_itunes(connection, {"walter": [_itunes_hit("Walter Wanderley", "Baia", track_id=7)]})
+    libfetch.fetch([_entry("Walter Wanderley", "Baia", plays=89)], lib, http)
+    scan.scan(connection, libfetch.previews_dir(lib), jobs=1)
+    audio = next(libfetch.previews_dir(lib).glob("*.m4a"))
+
+    pruned = libfetch.prune_previews(lib, conn=connection)
+    assert pruned.files == 1
+    assert pruned.marked.get("catalog") == 1
+
+    stamped = connection.execute("SELECT missing_at FROM file").fetchone()["missing_at"]
+    assert stamped, "the row carries the time it went missing"
+    assert connection.execute("SELECT COUNT(*) FROM file").fetchone()[0] == 1, "no row deleted"
+
+    report = libverify.verify(lib, include_absent=True)
+    catalog_store = next(s for s in report.stores if s.label == "catalog")
+    assert catalog_store.missing, "the row is still reported as missing, not quietly dropped"
+    assert catalog_store.unmarked == 0, "but it is stamped, so nothing is silently stale"
+
+
+def test_audio_that_comes_back_clears_its_own_stamp(conn) -> None:
+    """A stamp that outlives the file it describes hides a healthy file from every reader."""
+    connection, lib = conn
+    http = _fake_itunes(connection, {"walter": [_itunes_hit("Walter Wanderley", "Baia", track_id=7)]})
+    libfetch.fetch([_entry("Walter Wanderley", "Baia", plays=89)], lib, http)
+    scan.scan(connection, libfetch.previews_dir(lib), jobs=1)
+    audio = next(libfetch.previews_dir(lib).glob("*.m4a"))
+    body = audio.read_bytes()
+    audio.unlink()
+
+    assert libverify.mark_missing(lib, [audio]) == {"catalog": 1}
+    assert connection.execute("SELECT missing_at FROM file").fetchone()["missing_at"]
+
+    audio.write_bytes(body)  # the same bytes land back on the same path
+    assert libverify.clear_missing(lib, [audio], conn=connection) == {"catalog": 1}
+    assert connection.execute("SELECT missing_at FROM file").fetchone()["missing_at"] is None
+    assert libverify.verify(lib, include_absent=True).ok
 
 
 def test_a_hold_stops_a_prune_that_something_else_depends_on(conn) -> None:

@@ -24,7 +24,7 @@
       "rate": "1/2",
       "bpm": 90.0,
       "depth": 0.5,
-      "phase": 0.25,
+      "phase": 0.0,
       "width_keep": 0.8
     },
     {

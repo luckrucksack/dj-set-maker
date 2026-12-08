@@ -401,6 +401,13 @@ class Autopan(Module):
     which sits near ±1 for most of the cycle and crosses fast — the Esquivel-era hard alternation
     rather than a stereo chorus. Panning is done on mid/side so the source's own image survives
     by ``width_keep`` instead of being collapsed.
+
+    ``rate`` is **one side-to-side excursion**, not a full LFO cycle: the time the sound spends
+    on one side before it crosses, which is what a ping-pong delay's time control means. A
+    quarter-note rate therefore swaps channels on quarter notes. Reading it as a full cycle was
+    the bug that made both built-in ping-pongs alternate at twice their documented rate.
+    ``phase`` is in cycles of the *full* LFO, so 0 starts at centre — a render should enter the
+    effect, not begin already hard-panned mid-swing.
     """
 
     _BEATS = {"1/16": 0.25, "1/8": 0.5, "1/4": 1.0, "1/2": 2.0, "1": 4.0}
@@ -419,7 +426,10 @@ class Autopan(Module):
                         f"autopan rate {rate!r} is not a note value {sorted(self._BEATS)} or a number"
                     ) from exc
             else:
-                hz = (float(self.p["bpm"]) / 60.0) / beats
+                # ``rate`` is one side-to-side excursion (see the class docstring), which is half
+                # an LFO cycle. Dividing by the note value alone made every ping-pong alternate
+                # at double its stated rate: "1/4" swapped on eighth notes.
+                hz = (float(self.p["bpm"]) / 60.0) / beats / 2.0
         else:
             hz = float(rate)
         self._hz = hz

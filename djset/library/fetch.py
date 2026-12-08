@@ -381,6 +381,12 @@ def fetch(
         tmp.write_bytes(body)
         os.chmod(tmp, 0o600)
         os.replace(tmp, target)
+        if conn is not None and not dry_run:
+            # The audio is on disk again. If a row was stamped missing for this exact path, the
+            # stamp is now false and would hide a file that exists from every read that trusts it.
+            from . import verify as verify_mod
+
+            verify_mod.clear_missing(lib, [target], conn=conn)
         report.bytes_written += len(body)
         by_url[chosen.preview_url] = filename
         _write_sidecar(
@@ -466,6 +472,7 @@ class PruneReport:
     dry_run: bool = False
     directory: str = ""
     held: dict[str, Any] | None = None
+    marked: dict[str, int] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -476,10 +483,16 @@ class PruneReport:
             "dry_run": self.dry_run,
             "directory": self.directory,
             "held": self.held,
+            "marked": self.marked,
         }
 
 
-def prune_previews(lib: LibraryPaths, *, dry_run: bool = False) -> PruneReport:
+def prune_previews(
+    lib: LibraryPaths,
+    *,
+    dry_run: bool = False,
+    conn: sqlite3.Connection | None = None,
+) -> PruneReport:
     """Delete preview audio, keep every sidecar.
 
     Previews are disposable by design: they are re-derivable from iTunes at any time, and the
@@ -504,6 +517,7 @@ def prune_previews(lib: LibraryPaths, *, dry_run: bool = False) -> PruneReport:
     report = PruneReport(dry_run=dry_run, directory=str(directory), held=hold)
     named: set[str] = set()
     counted: set[str] = set()
+    deleted: list[Path] = []
     for sidecar in _load_sidecars(directory):
         report.sidecars += 1
         name = (sidecar.get("file") or {}).get("name")
@@ -522,8 +536,21 @@ def prune_previews(lib: LibraryPaths, *, dry_run: bool = False) -> PruneReport:
         report.bytes += size
         if not dry_run:
             target.unlink()
+            deleted.append(target)
     if directory.is_dir():
         for path in sorted(directory.iterdir()):
             if path.suffix.lower() in _SUFFIXES and path.name not in named:
                 report.unaccounted.append(path.name)
+    if not dry_run and deleted:
+        # The store changes with the disk, in the same operation. A prune that deletes files and
+        # leaves rows looking healthy is the bug the reconcile exists to detect; marking here
+        # means the detector has nothing to find on a healthy machine. Rows are stamped, never
+        # removed: they are the evidence that the audio existed and was analysed.
+        from . import verify as verify_mod
+
+        report.marked = verify_mod.mark_missing(lib, deleted, conn=conn)
+        if conn is not None:
+            # The caller handed us its transaction; the mark is part of the prune, so it commits
+            # with it rather than waiting for a caller that may never commit.
+            conn.commit()
     return report

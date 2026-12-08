@@ -357,6 +357,71 @@ def test_pingpong_alternates_hard_between_channels():
     assert np.max(right / (left + 1e-6)) > 4.0
 
 
+def _balance_crossings(y: np.ndarray, win_s: float = 0.01) -> int:
+    """How many times the channel balance changes sign — one pair per side-to-side swap."""
+    win = int(win_s * SR)
+    frames = y[: y.shape[0] // win * win].astype(np.float64).reshape(-1, win, 2)
+    left = np.sqrt(np.mean(frames[:, :, 0] ** 2, axis=1))
+    right = np.sqrt(np.mean(frames[:, :, 1] ** 2, axis=1))
+    bal = np.log(left + 1e-12) - np.log(right + 1e-12)
+    return int(np.sum(np.diff(np.sign(bal)) != 0))
+
+
+def test_autopan_rate_is_the_time_per_side_not_a_full_cycle():
+    """``rate`` is one side-to-side excursion, so "1/4" swaps channels on quarter notes.
+
+    Reading it as a full LFO cycle made every ping-pong alternate at *twice* its stated rate:
+    pingpong-lounge said "on the quarter" and did eighths, dub-smear said "half-note" and did
+    quarters. Measured here from the audio, not from the arithmetic, because the arithmetic is
+    what was wrong.
+    """
+    bpm = 120.0  # one beat = 0.5 s
+    x = stereo(sine(220.0, 4.0, amp=0.3))
+    y = module_output("autopan", {"shape": "pingpong", "rate": "1/4", "bpm": bpm, "depth": 1.0}, x)
+    crossings = _balance_crossings(y)
+    # 4 s / 1.0 s full cycle = 4 cycles = 8 crossings. Twice-rate would be ~16.
+    assert 7 <= crossings <= 9, f"{crossings} crossings, expected 8 (a swap every quarter)"
+
+
+def test_autopan_starts_at_centre_so_a_render_enters_the_effect():
+    """A render must enter the pan, not begin already hard-panned mid-swing.
+
+    dub-smear shipped with phase 0.25, which puts sin at its peak on sample 0: the file opened
+    pinned to one side with a truncated first cycle, heard as the loop starting rushed.
+    """
+    x = stereo(sine(220.0, 1.0, amp=0.3))
+    base = {"shape": "pingpong", "rate": "1/2", "bpm": 90.0, "depth": 0.5}
+    head = module_output("autopan", {**base, "phase": 0.0}, x)[: int(0.02 * SR)]
+    mid = module_output("autopan", {**base, "phase": 0.25}, x)[: int(0.02 * SR)]
+    assert abs(_balance_db(head)) < 1.0, "phase 0 must open at centre"
+    assert abs(_balance_db(mid)) > 3.0, "phase 0.25 opens hard-panned"
+
+
+def _balance_db(y: np.ndarray) -> float:
+    left = float(np.sqrt(np.mean(y[:, 0].astype(np.float64) ** 2)))
+    right = float(np.sqrt(np.mean(y[:, 1].astype(np.float64) ** 2)))
+    return 20.0 * math.log10((left + 1e-12) / (right + 1e-12))
+
+
+def test_builtin_flavors_alternate_at_the_rate_their_description_claims():
+    """The flavors' own copy is the spec: "on the quarter" and "half-note" must be true."""
+    from djset.effects.flavors import load_flavor
+
+    cases = {"pingpong-lounge": 1.0, "dub-smear": 2.0}  # beats per side
+    for name, beats in cases.items():
+        chain = load_flavor(name)
+        pan = next(m for m in chain.modules if m.to_json()["type"] == "autopan")
+        params = pan.to_json()
+        x = stereo(sine(220.0, 8.0, amp=0.3))
+        y = module_output("autopan", {**params, "depth": 1.0}, x)
+        expected = 8.0 / (beats * 60.0 / params["bpm"])  # one sign change per side-to-side swap
+        assert abs(_balance_crossings(y) - expected) <= 2, (
+            f"{name}: {_balance_crossings(y)} crossings, expected {expected:.0f} "
+            f"({beats} beats per side)"
+        )
+
+
+
 # --------------------------------------------------------------------------- space / texture
 def test_reverb_is_deterministic_and_seeded():
     x = stereo(sine(440.0, 0.5, amp=0.2))
