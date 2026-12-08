@@ -192,7 +192,10 @@ def _cmd_apply(args: argparse.Namespace) -> dict[str, Any]:
         m = report.master
         print(f"chain   {chain.name or '(unnamed)'}  fp {report.chain_fingerprint}")
         print(f"in      {src}")
-        print(f"out     {report.output}  ({data.get('verified', {}).get('format', args.format)})")
+        # The delivery format the caller asked for (wav24), not the container's name (WAV):
+        # bit depth and dither are the decisions this project makes at export, so the report
+        # names them.
+        print(f"out     {report.output}  ({args.format})")
         print(f"audio   {report.sr} Hz, {report.duration_s:.2f} s, {report.frames} frames")
         if report.modules:
             print("modules")
