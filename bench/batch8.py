@@ -55,6 +55,7 @@ from djset.store import queries  # noqa: E402
 PREVIEWS = Path.home() / ".local/share/djset/library/previews"
 STORE = Path.home() / ".local/share/djset/library/previews-store.db"
 OUT = Path.home() / "Music/djset-mashups/out/batch8"
+M4A = OUT / "m4a"
 LOOPS = Path.home() / ".local/share/djset/loops/batch8"
 STEMS = Path.home() / ".local/share/djset/library/batch8-stems"
 SR = 44100
@@ -91,7 +92,14 @@ def ensure_analysed(names: list[str]) -> dict[str, str]:
         if not Path(p).exists():
             raise SystemExit(f"missing preview: {p}")
     _cli("scan", *paths)
-    _cli("analyze", "--all", "--analyzers", "tempo,key,energy", tolerant=True)
+    # The root `analyze` command takes a repeatable `--analyzer NAME`; `--analyzers` is the
+    # `library analyze` spelling and is rejected here. Passing the wrong one with `tolerant=True`
+    # turns the whole analysis into a silent no-op -- tracks come back with no attributes at all
+    # and the next stage reports "no beat grid" instead of naming the bad flag.
+    data = _cli("analyze", "--all", "--analyzer", "tempo", "--analyzer", "key",
+                "--analyzer", "energy", tolerant=True)
+    if data.get("errors"):
+        raise SystemExit(f"analyze reported errors: {data['errors'][:3]}")
     out = {}
     for n, p in zip(names, paths):
         rec = queries.find_by_path(_conn(), p)
@@ -158,7 +166,8 @@ def load_stereo(path: Path) -> np.ndarray:
     return audio
 
 
-def best_lead_start(beats: list[float], t0: float, period: float, seconds: float) -> tuple[float | None, dict]:
+def best_lead_start(beats: list[float], t0: float, period: float, seconds: float,
+                    min_render: float = 18.0) -> tuple[float | None, dict]:
     """The bar line whose excerpt sits best on the lead's own grid, measured against that grid.
 
     The planner enters the lead at its first downbeat. On a preview with a loose intro that beat
@@ -175,10 +184,11 @@ def best_lead_start(beats: list[float], t0: float, period: float, seconds: float
         return None, {"reason": "too few beats"}
     # A better entry is not worth a shorter render. A 30 s preview asked for 27 s of lead has no
     # spare window at all, and moving the entry into the last 12 s turns a placement fix into a
-    # truncated song. So only bar lines that leave at least the shorter of the requested length
-    # and 12 s are considered; below that the trade stops being worth it and the planner's own
-    # default entry is used, warning and all.
-    need = min(seconds, 12.0)
+    # truncated song. So only bar lines that leave at least `min_render` seconds are considered;
+    # below that the trade stops being worth it and the planner's own default entry is used,
+    # warning and all. `min_render` defaults to 18 s -- long enough to be a mix rather than a
+    # fragment -- and an earlier 12 s floor produced a placed but 13.5 s MOON-DISCO.
+    need = min(seconds, min_render)
     last = beats[-1]
     cands = []
     for i in range(0, len(beats), 4):
@@ -210,6 +220,7 @@ def best_lead_start(beats: list[float], t0: float, period: float, seconds: float
         "start_beat": round(max(corrected, 0.0), 3),
         "improvement_ms": round(first["residual_ms"] - best["residual_ms"], 2),
         "candidates": len(cands),
+        "all_candidates": cands,
     }
 
 
@@ -243,7 +254,8 @@ def pick_loop(track_id: str, mono_bed: np.ndarray, seconds: float,
         s = seam_metrics(tiled, SR, meta["loop_samples"], meta["loop_beats"], meta["loop_bars"])
         tmp.unlink()
         measured.append((c, s))
-    quiet = [(c, s) for c, s in measured if s["click_db_max"] <= -35.0]
+    quiet = [(c, s) for c, s in measured
+             if s["click_db_max"] is not None and s["click_db_max"] <= -35.0]
     pool = quiet or measured
     # Downbeat survival first, then length, then the tool's own score.
     best = max(pool, key=lambda cs: (round(cs[1]["onset_db"] or -99.0, 1), cs[0]["n_bars"], cs[0]["score"]))
@@ -311,12 +323,12 @@ def build_one(entry: dict) -> dict:
     lead_down = [float(b) for b in lead_grid.get("downbeats", [])]
 
     # Where to enter the lead. The planner's default is the first downbeat.
-    # this searched every bar line for the best-fitting excerpt; measured on the four pairings that
-    # carried a placement warning it did not clear them (BAIA 65.6 -> 53.2 ms, FIVE-CARP 43.7 ->
-    # 35.9 ms) and it bought those few milliseconds by moving the entry into the end of a 30 s
-    # preview, cutting a 25 s render to 11 s. Placement is not worth truncation, so the search is
-    # opt-in per pairing and off by default; what remains is the honest measurement in the plan
-    # (`excerpt_residual_ms`) and the warning it drives.
+    # The search walks every bar line and keeps the best-fitting excerpt that still leaves at least
+    # `min_lead_seconds` (18 s) of render. Without that floor it buys milliseconds by moving the
+    # entry into the tail of a 30 s preview -- it once cut a 25 s render to 11 s, and 13.5 s even
+    # with a 12 s floor -- which is placement bought with truncation, not a fix. On leads whose grid
+    # does not describe the record (rubato bossa, solo acoustic) no window clears the warning at any
+    # length; those were replaced, not re-entered.
     lead_clock = layer_clock(lead_beats, lead_grid.get("bpm"))
 
     # A beat grid can be stored at half or double the tempo the record actually plays, and the
@@ -335,7 +347,8 @@ def build_one(entry: dict) -> dict:
         print(f"  {code}: grid folded {octaves:+d} octave(s) to {60.0 / lead_period:.2f} BPM")
     if entry.get("search_lead_start"):
         lead_start_beat, start_choice = best_lead_start(
-            lead_beats, lead_clock.t0, lead_clock.period, seconds)
+            lead_beats, lead_clock.t0, lead_clock.period, seconds,
+            float(entry.get("min_lead_seconds", 18.0)))
     else:
         lead_start_beat, start_choice = None, {"enabled": False}
     if lead_start_beat is not None:
@@ -379,6 +392,16 @@ def build_one(entry: dict) -> dict:
     h1 = hashlib.sha256(out_path.read_bytes()).hexdigest()
     h2 = hashlib.sha256(again.read_bytes()).hexdigest()
     again.unlink()
+
+    # Encode the deliverable in the same step as the render. Chris listens to the `.m4a`; a fresh
+    # WAV beside a stale `.m4a` is a trap that has already caught this project once -- the WAVs were
+    # re-rendered and the encodes were not, so the file he heard was the old mix.
+    m4a = M4A / (out_path.stem + ".m4a")
+    M4A.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["afconvert", "-f", "m4af", "-d", "aac", "-b", "256000", str(out_path), str(m4a)],
+        check=True, capture_output=True,
+    )
 
     plan.update({
         "code": code, "set": entry.get("set"), "lead_file": f"{lead_name}.m4a",
