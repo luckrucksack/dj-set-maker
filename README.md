@@ -1,6 +1,18 @@
 # djset
 
-Headless analysis core for a DJ library tool.
+A recorded-mix production studio, not a live DJ tool: sequence a set from a library, shape each
+transition, and render one continuous mix. A second mode builds mashups from separated stems.
+
+**Repo:** https://github.com/luckrucksack/dj-set-maker — MIT.
+
+```bash
+git clone https://github.com/luckrucksack/dj-set-maker && cd dj-set-maker
+python3 -m venv .venv && .venv/bin/pip install -e .
+.venv/bin/python -m djset --help          # 14 command groups
+.venv/bin/python -m pytest tests -q       # the suite is the spec
+```
+
+`ffmpeg` and `ffprobe` must be on `PATH`. No Apple Music, no Music.app, no AppleScript.
 
 ## Install
 

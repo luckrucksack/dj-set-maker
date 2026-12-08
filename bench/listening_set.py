@@ -182,7 +182,7 @@ def main() -> int:
     for window in enumerate_windows(grid, feats.duration_s, [BARS]):
         m = measure(window, feats, grid, mel)
         items.append((window, m, sub_scores(m, cfg)))
-    ranking = rank(items, cfg, top=1)
+    ranking = rank(items, cfg, top=3)
     if not ranking.accepted:
         raise SystemExit("no loop passed the gates")
     window, _metrics, scored = ranking.accepted[0]
@@ -277,6 +277,21 @@ def main() -> int:
             "bar_s": round(grid.bar_s, 3),
             "bars": BARS,
             "loop_start_bar": window.start_bar,
+            "loop_start_s": round(window.start_s, 3),
+            "first_downbeat_s": round(grid.first_downbeat_s, 3),
+            "loop_off_beat_ms": round(window.off_beat_s * 1000.0, 1),
+            "loop_downbeat_support": round(window.downbeat_support, 2),
+            "loop_sub_scores": {k: round(v, 3) for k, v in scored.as_dict().items()},
+            "runner_up": [
+                {
+                    "start_bar": w.start_bar,
+                    "start_s": round(w.start_s, 3),
+                    "score": round(s.total, 3),
+                    "downbeat_support": round(w.downbeat_support, 2),
+                    "off_beat_ms": round(w.off_beat_s * 1000.0, 1),
+                }
+                for w, _m, s in ranking.accepted[1:]
+            ],
             "loop_s": round(window.duration_s, 3),
             "loop_score": round(scored.total, 3),
             "repeats": REPEATS,

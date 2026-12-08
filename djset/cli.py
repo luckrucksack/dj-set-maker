@@ -1825,6 +1825,9 @@ def _cmd_library_verify(args: argparse.Namespace):
 
     human = [f"verify: {len(report.stores)} store(s), {report.rows:,} row(s)"]
     for store in report.stores:
+        if not store.exists:
+            human.append(f"  {store.label:<14} not present on this machine")
+            continue
         if store.error:
             human.append(f"  {store.label:<14} {store.error}")
             continue

@@ -87,6 +87,7 @@ class StoreCheck:
     label: str
     database: str
     table: str
+    exists: bool = True
     rows: int = 0
     present: int = 0
     missing: list[MissingAsset] = field(default_factory=list)
@@ -107,6 +108,7 @@ class StoreCheck:
             "label": self.label,
             "database": self.database,
             "table": self.table,
+            "exists": self.exists,
             "rows": self.rows,
             "present": self.present,
             "missing": len(self.missing),
@@ -147,7 +149,9 @@ class VerifyReport:
 
     @property
     def ok(self) -> bool:
-        return self.missing == 0 and all(store.error is None for store in self.stores)
+        return self.missing == 0 and all(
+            store.error is None for store in self.stores if store.exists
+        )
 
     def missing_assets(self) -> list[MissingAsset]:
         return [asset for store in self.stores for asset in store.missing]
@@ -222,7 +226,9 @@ def check_store(spec: StoreSpec) -> StoreCheck:
     """Stat every path in one store. Read-only: no row is written, moved or deleted."""
     report = StoreCheck(label=spec.label, database=str(spec.database), table=spec.table)
     if not spec.database.is_file():
-        report.error = "store not present"
+        # Not an error: a machine without the core DJ store is fine. It is only an error if a
+        # store that exists cannot be read.
+        report.exists = False
         return report
     try:
         # Read-only URI: a verify must not be able to create a file or take a write lock.
