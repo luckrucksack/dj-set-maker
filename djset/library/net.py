@@ -12,6 +12,10 @@ reads the cache and costs nothing; an interrupted 6,500-file enrichment resumes 
 without re-asking anybody anything. This is also what makes the run *idempotent*: the same input
 produces the same claims because it produces the same bytes.
 
+A credential in a query string is stripped before the URL is cached (see :func:`cache_key`). The
+catalog is a personal file that gets copied and backed up, and ``client=<acoustid key>`` sitting in
+``net_cache.url`` would travel with every copy of it.
+
 **No silent fallback.** A 503, a timeout, a body that is not JSON — all raise
 :class:`~djset.errors.NetworkError`. The caller records nothing and stops. A run that quietly
 turns a network failure into "unidentified" would poison the quarantine list with files that
@@ -34,7 +38,7 @@ from typing import Any, Callable
 
 from djset.errors import NetworkError
 
-__all__ = ["USER_AGENT", "Fetched", "PoliteHTTP", "RATE_LIMITS", "Opener"]
+__all__ = ["USER_AGENT", "Fetched", "PoliteHTTP", "RATE_LIMITS", "Opener", "cache_key"]
 
 #: MusicBrainz requires a real, identifying User-Agent and will 403 a generic one.
 USER_AGENT = "djset-library/0.1 (+https://github.com/luckrucksack/dj-set-maker)"
@@ -52,6 +56,31 @@ RATE_LIMITS: dict[str, float] = {
 }
 
 Opener = Callable[[str, float], "tuple[int, bytes]"]
+
+#: Query parameters that carry a credential, lower-cased. Removed before a URL is cached: the
+#: response never depends on them, so the stripped URL is still a correct cache key, and two
+#: different keys then share one entry — which is the behaviour we want. This only catches
+#: top-level parameters; a source that nests a credential inside another parameter (the Last.fm
+#: proxy carries its upstream query URL-encoded in ``url=``) would need its own handling, and the
+#: proxy is keyless by design, so there is nothing to strip there today.
+SECRET_PARAMS: frozenset[str] = frozenset(
+    {"client", "user", "api_key", "apikey", "key", "token", "access_token", "auth"}
+)
+
+
+def cache_key(url: str) -> str:
+    """The URL as it is stored in ``net_cache``: credentials removed, everything else intact."""
+    parts = urllib.parse.urlsplit(url)
+    if not parts.query:
+        return url
+    pairs = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    kept = [(k, v) for k, v in pairs if k.lower() not in SECRET_PARAMS]
+    if len(kept) == len(pairs):
+        return url
+    return urllib.parse.urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urllib.parse.urlencode(kept), parts.fragment)
+    )
+
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,8 +155,9 @@ class PoliteHTTP:
         interval = RATE_LIMITS.get(host, 0.0) if min_interval is None else min_interval
         status, body = self._request(url, host, interval)
         text = body.decode("utf-8", "replace")
-        self._store(url, status, text)
-        return Fetched(url=url, status=status, body=text, cached=False)
+        key = cache_key(url)
+        self._store(key, status, text)
+        return Fetched(url=key, status=status, body=text, cached=False)
 
     def get_json(self, url: str, **kwargs: Any) -> Any:
         fetched = self.get(url, **kwargs)
@@ -136,7 +166,9 @@ class PoliteHTTP:
         if fetched.status >= 400:
             raise NetworkError(
                 f"{urllib.parse.urlsplit(url).hostname} answered {fetched.status} for "
-                f"{url.split('?')[0]}: {fetched.body[:200]}"
+                f"{url.split('?')[0]}: {fetched.body[:200]}",
+                status=fetched.status,
+                body=fetched.body,
             )
         return fetched.json()
 
@@ -145,14 +177,16 @@ class PoliteHTTP:
         if not self._cache:
             return None
         row = self._conn.execute(
-            "SELECT status, body, fetched_at FROM net_cache WHERE url = ?", (url,)
+            "SELECT status, body, fetched_at FROM net_cache WHERE url = ?", (cache_key(url),)
         ).fetchone()
         if row is None or row["body"] is None:
             return None
         age_days = (time.time() - float(row["fetched_at"])) / 86400.0
         if age_days > ttl_days:
             return None
-        return Fetched(url=url, status=int(row["status"] or 0), body=row["body"], cached=True)
+        return Fetched(
+            url=cache_key(url), status=int(row["status"] or 0), body=row["body"], cached=True
+        )
 
     def _request(self, url: str, host: str, interval: float) -> tuple[int, bytes]:
         last = self._last_call.get(host)

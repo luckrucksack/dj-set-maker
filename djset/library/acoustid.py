@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ..errors import NetworkError
 from .net import PoliteHTTP
 
 __all__ = [
@@ -190,7 +191,23 @@ def lookup(
     if user_key:
         params["user"] = user_key
     url = ACOUSTID_URL + "?" + urllib.parse.urlencode(params)
-    payload = http.get_json(url, ttl_days=365)
+    try:
+        payload = http.get_json(url, ttl_days=365)
+    except NetworkError as exc:
+        # AcoustID answers a bad key with HTTP 400 and a JSON body, not with a 200 and
+        # status=error. Translate it here so the caller sees "refused, code 4" instead of a
+        # network failure, and so a wrong key is not retried against 6,500 files.
+        if exc.status == 400 and exc.body:
+            try:
+                error = (json.loads(exc.body).get("error") or {})
+            except (json.JSONDecodeError, AttributeError):
+                error = {}
+            if error.get("code") is not None:
+                raise LookupRefused(
+                    f"AcoustID refused the lookup: {error.get('code')} {error.get('message')}",
+                    code=int(error["code"]),
+                ) from exc
+        raise
     if not payload:
         return []
     if payload.get("status") != "ok":

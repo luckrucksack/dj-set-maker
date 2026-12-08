@@ -37,12 +37,14 @@ from djset.library import (
     enrich,
     identify,
     musicbrainz,
+    net,
     place,
     rekordbox,
     scan,
     sidecar,
 )
 from djset.library import deezer, lastfm_tags
+from djset.errors import CredentialError
 from djset.library.paths import paths as library_paths
 
 pytestmark = pytest.mark.skipif(
@@ -570,3 +572,77 @@ def test_library_home_defaults_outside_any_checkout(monkeypatch, tmp_path: Path)
     repo_root = Path(__file__).resolve().parents[2]
     assert repo_root not in lib.home.parents
     assert "djset" in str(lib.home)
+
+
+# ------------------------------------------------------------------ credentials in a URL
+
+
+def test_a_client_key_never_reaches_the_cache_or_the_database_file(conn):
+    """An AcoustID key travels in the query string; the catalog must not keep a copy of it."""
+    connection, lib = conn
+    key = "SENTINELKEY123"
+    sent: list[str] = []
+
+    def opener(url: str, timeout: float) -> tuple[int, bytes]:
+        sent.append(url)
+        return 200, b'{"status": "ok", "results": []}'
+
+    http = net.PoliteHTTP(connection, opener=opener, sleep=lambda _s: None)
+    url = f"https://api.acoustid.org/v2/lookup?client={key}&duration=30&fingerprint=AQAAAA"
+
+    fetched = http.get(url, ttl_days=365)
+    assert fetched.status == 200
+    # The request that went out is the real one, key included.
+    assert sent == [url]
+    # What came back to the caller, and what is on disk, is not.
+    assert key not in fetched.url
+    rows = connection.execute("SELECT url FROM net_cache").fetchall()
+    assert len(rows) == 1
+    assert key not in rows[0]["url"]
+    assert "client=" not in rows[0]["url"]
+    assert "duration=30" in rows[0]["url"], "only the credential is stripped, not the query"
+
+    # The stripped URL is still a working cache key: the second ask costs nothing.
+    http.get(url, ttl_days=365)
+    assert http.cache_hits == 1
+    assert len(sent) == 1
+
+    # The strongest form of the claim: not one byte of the key in the catalog's files.
+    connection.commit()
+    on_disk = [lib.catalog, Path(str(lib.catalog) + "-wal"), Path(str(lib.catalog) + "-shm")]
+    blob = b"".join(f.read_bytes() for f in on_disk if f.exists())
+    assert key.encode() not in blob
+
+
+def test_cache_key_strips_only_credential_parameters():
+    assert net.cache_key("https://x/y") == "https://x/y"
+    assert net.cache_key("https://x/y?a=1&b=2") == "https://x/y?a=1&b=2"
+    assert net.cache_key("https://x/y?client=abc&b=2") == "https://x/y?b=2"
+    assert net.cache_key("https://x/y?token=abc&api_key=d&a=1") == "https://x/y?a=1"
+    # Case does not get to hide a parameter from the scrubber.
+    assert net.cache_key("https://x/y?API_KEY=abc&a=1") == "https://x/y?a=1"
+
+
+def test_a_rejected_key_stops_identify_and_records_nothing(tree: Path, conn, monkeypatch):
+    """A wrong key is a configuration error, not 6,500 files that failed to match."""
+    connection, lib = conn
+    scan.scan(connection, tree, jobs=2)
+    secret = "a-key-that-was-never-registered"
+    monkeypatch.setenv("DJSET_ACOUSTID_KEY", secret)
+    # AcoustID's real answer to a bad key: HTTP 400 with a JSON body, not a 200.
+    body = b'{"error": {"code": 4, "message": "invalid API key"}, "status": "error"}'
+    http = net.PoliteHTTP(connection, opener=lambda _u, _t: (400, body), sleep=lambda _s: None)
+
+    with pytest.raises(CredentialError) as caught:
+        identify.identify(connection, http=http, use_musicbrainz=False, limit=1)
+
+    message = str(caught.value)
+    assert "DJSET_ACOUSTID_KEY" in message, message
+    assert "invalid API key" in message, message
+    assert caught.value.exit_code == 5
+    # Nothing stamped as a miss, because nothing was actually looked at.
+    assert connection.execute("SELECT COUNT(*) FROM identity").fetchone()[0] == 0
+    # And the key did not reach the cache, in any form.
+    urls = [row["url"] for row in connection.execute("SELECT url FROM net_cache")]
+    assert urls, "the request should have been attempted"
+    assert all(secret not in url for url in urls)

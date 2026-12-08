@@ -161,23 +161,26 @@ lives on the external drive and `place --link` points the canonical tree at the 
 `catalog.db` is WAL mode; the reported size includes the `-wal` file. A checkpoint after a big run
 folds it back in.
 
-## The verification gate
+## The verification gate — and the collection that is not there
 
-The first real scan is not judged by "does it look right". It is measured against Chris's own
-listening history: **44,036 scrobbles, 6,506 distinct artist+track pairs, 2,465 artists** in
-`~/.local/share/djset/lastfm/scrobbles.ndjson` (see `docs/lastfm.md`; the file is personal data and
-is not in this tree).
+**There is no collection to scan.** The MP3 library was destroyed about fifteen years ago; nothing
+was backed up. That fact changes what this gate is for but not what it measures.
 
-The scrobble inventory is the checklist. After the first `scan` + `identify` + `enrich` over the
-real collection:
+Chris's own listening history survives: **44,036 scrobbles, 6,506 distinct artist+track pairs, 2,465
+artists** in `~/.local/share/djset/lastfm/scrobbles.ndjson` (see `docs/lastfm.md`; personal data, not
+in this tree). Because the files are gone, that inventory is no longer a coverage check on an
+existing library — **it is the acquisition list**, ranked by what he actually listened to.
 
-1. **Coverage** — of the 6,506 pairs, how many resolve to a file in the catalog? A pair that never
-   appears is either not in the collection or not identified; the difference is the work.
+So the gate runs the other way round. Once material starts arriving (rebuilt, re-bought, thirty-
+second previews in the meantime):
+
+1. **Coverage** — of the 6,506 pairs, how many resolve to a file in the catalog? The unmatched ones
+   are the shopping list, not a defect.
 2. **Agreement** — where a file resolved, does the resolved artist+track match a scrobbled pair
    case-insensitively? A file the fingerprint calls *X* while Chris has only ever scrobbled *Y* is
    worth a look before it is trusted.
-3. **The delta list is the deliverable.** Unmatched scrobbles name the records worth finding;
-   unmatched files name what identification got wrong.
+3. **The delta list is the deliverable.** Unmatched scrobbles name what to acquire; unmatched files
+   name what identification got wrong.
 
 This is the same principle as the A/B ledger: a number with a source, not an adjective.
 
@@ -186,9 +189,16 @@ This is the same principle as the A/B ledger: a number with a source, not an adj
 * **Embeddings.** `danceability`, `voice`, `genre_top`, `mood` are NULL. The columns exist so a
   backend can fill them without a migration. NULL is the honest value; a heuristic dressed as a
   measurement is not.
-* **Live network verification.** Enrichment is proven against fakes. No run has touched a real
-  AcoustID, Discogs or Deezer endpoint from this machine yet, because no keys are set. That is a
-  gate, not a caveat: `enrich` reports `disabled` until a key exists.
+* **Live network verification, partial.** AcoustID is the one source touched for real: `fpcalc` →
+  `api.acoustid.org` over the wire. The endpoint answers (a request with no `client` returns error
+  code 2, "missing required parameter"), and the key supplied on 2026-12-08 was **rejected** with
+  code 4, "invalid API key" — by the client and by `curl`, so it is the key and not the code.
+  MusicBrainz, Discogs and Deezer are still proven only against fakes.
+* **A credential is never written to the catalog.** `net_cache.url` is the full request URL, and an
+  AcoustID key travels in the query string; `net.cache_key()` strips `client`, `user`, `token` and
+  friends before anything is stored, so a copy of `catalog.db` carries no key. A *rejected* key
+  raises `CredentialError` (exit code 5) and stops the run before a single file is stamped
+  "unidentified" — a wrong key is a configuration fact, not 6,500 misses.
 * **Reading repeated tag values.** `ffprobe` collapses multiple values of one key to the last one.
   That is the documented cost of not importing a GPL tag library, and the raw set is still stored
   whole in `claim` when a source returns it.

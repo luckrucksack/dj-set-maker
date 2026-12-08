@@ -142,7 +142,29 @@ class NetworkError(LibraryError):
 
     Never swallowed into a default value. A MusicBrainz 503 mid-run is a reason to stop and
     resume, not a reason to record "no match" for the next 400 files.
+
+    ``status`` and ``body`` carry the answer when the source did answer — a 400 with an error
+    body is a different thing from a timeout, and the caller needs the difference to tell a bad
+    credential from a bad network.
     """
 
     code: str = "network"
     exit_code: int = 4
+
+    def __init__(self, message: str, *, status: int | None = None, body: str | None = None) -> None:
+        super().__init__(message)
+        self.status = status
+        self.body = body
+
+
+class CredentialError(LibraryError):
+    """A source rejected the credential it was given.
+
+    Not a per-file outcome and not a network failure: every remaining file would fail the same
+    way, so the run stops and names the environment variable to fix. Recording 6,500 files as
+    "unidentified" because a key was wrong would poison the quarantine list with files nobody
+    actually looked at.
+    """
+
+    code: str = "credential"
+    exit_code: int = 5

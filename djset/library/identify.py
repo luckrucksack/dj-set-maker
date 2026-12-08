@@ -29,10 +29,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from ..errors import CredentialError, LibraryError
 from . import acoustid, catalog, musicbrainz
 from .net import PoliteHTTP
 
 __all__ = ["IdentifyReport", "identify", "filename_guess", "ACCEPT"]
+
+#: AcoustID error codes that mean "the credential is wrong", not "this file did not match".
+#: 4 = invalid API key, 5 = invalid user key. See https://acoustid.org/webservice.
+_CREDENTIAL_REFUSALS: frozenset[int] = frozenset({4, 5})
 
 #: Acceptance thresholds. Numbers, not adjectives, and every one of them is a dial:
 #: AcoustID's fingerprint score is a genuine similarity, so 0.90 is strict-but-fair; MusicBrainz's
@@ -258,13 +263,19 @@ def _resolve(
                 http, fingerprint=fingerprint, client_key=client_key, user_key=user_key
             )
         except acoustid.LookupRefused as exc:
-            # A refusal is not "unidentified": nothing was learned. Record it and let the next
-            # run try again rather than stamping the file as a miss.
-            catalog.set_identity(
-                conn, file_id, state="unidentified", method="acoustid",
-                reason=f"acoustid refused: {exc}", resolved_at=now,
-            )
-            return {"state": "unidentified", "reason": f"acoustid refused: {exc}"}
+            # A refusal is not "unidentified": nothing was learned about this file. A wrong key
+            # (AcoustID codes 4 and 5) would fail identically for every remaining file, so it
+            # stops the run and names the variable; anything else is transient and also stops the
+            # run, resumably. Either way nothing is stamped as a miss.
+            if exc.code in _CREDENTIAL_REFUSALS:
+                raise CredentialError(
+                    f"AcoustID rejected the application key ({exc}). Fix DJSET_ACOUSTID_KEY and "
+                    "run identify again — nothing has been recorded against any file."
+                ) from exc
+            raise LibraryError(
+                f"identify stopped: {exc}. Nothing has been recorded against this file; "
+                "run identify again when the source is answering."
+            ) from exc
         strong = [h for h in hits if h.score >= ACCEPT["acoustid_score"] and h.recording_mbid]
         candidates = [
             {"mbid": h.recording_mbid, "score": h.score, "title": h.title,
