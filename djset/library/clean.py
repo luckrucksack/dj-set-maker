@@ -78,6 +78,53 @@ MISSPELLINGS = {
     "django": "Django Reinhardt",
 }
 
+#: Acts whose whole output is other people's records put inside each other. A title crediting
+#: someone else on one of these rows is not a mistag: it is the mashup telling you its sources.
+MASHUP_ARTISTS = {
+    "lobsterdust", "dj lobsterdust", "dj earworm", "party ben", "dj bc", "mc honky", "dj reno",
+    "alex c", "pilchard", "negativland", "girl talk", "the hood internet", "e-603", "team9",
+    "go home productions", "mark vidler", "soulwax", "2 many djs", "dj food", "kid koala",
+    "a plus d", "aplusd", "dj topcat", "the evolution control committee", "wax audio",
+    "the avalanches", "bruneaux", "cheekyboy", "dj magnet", "dj not-i", "lenlow", "loo and placido",
+}
+
+VS = re.compile(r"\s+vs\.?\s+", re.IGNORECASE)
+
+
+def parse_vs(title: str) -> tuple[list[str], str] | None:
+    """Split a "vs." credit into the two acts, and return the title with the credit removed.
+
+    Two shapes, both real in his data: the pairing sits inside a parenthetical
+    (``Train It Up (The Clash vs. Marvin Gaye)``) or the title leads with it
+    (``Beastie Boys vs. Michael Zager Band - DiscoRumpChant``).
+    """
+    match = VS.search(title)
+    if not match:
+        return None
+    open_paren = title.rfind("(", 0, match.start())
+    close_paren = title.find(")", match.end())
+    if open_paren != -1 and close_paren != -1:
+        inner = title[open_paren + 1: close_paren]
+        inner_match = VS.search(inner)
+        if inner_match:
+            parts = [p.strip(" -–—)") for p in VS.split(inner) if p.strip(" -–—)")]
+            cleaned = title[:open_paren].rstrip(" -–—,").strip()
+            if len(parts) >= 2:
+                return parts, cleaned or title
+    left = title[: match.start()].strip(" -–—")
+    right = re.split(r"\s+-\s+", title[match.end():], 1)[0].strip(" -–—")
+    right = re.sub(r"\s*\([^()]*\)\s*$", "", right).strip()
+    if left and right and left.lower() != right.lower():
+        return [left, right], title
+    return None
+
+
+def build_artist_set(rows: Iterable[dict[str, Any]]) -> set[str]:
+    """Folded names of every act in the collection — the evidence that decides whether the head of
+    a title is a credit or just a word with a dash after it."""
+    return {_fold(str(row.get("artist") or "")) for row in rows if row.get("artist")}
+
+
 #: A performer credit that is really a cover act's arranger, not the composer.
 CREDIT_AS_ARTIST = re.compile(
     r"^(?:the\s+)?(?:london philharmonic|royal philharmonic|bbc symphony|"
@@ -93,6 +140,15 @@ class Decision:
     artist: str
     track: str
     evidence: dict[str, Any] = field(default_factory=dict)
+
+
+def _similar(a: str, b: str, threshold: float = 0.88) -> bool:
+    """Same act, different spelling: "missy elliot" / "missy elliott", "allstars" / "all stars"."""
+    from difflib import SequenceMatcher
+
+    if not a or not b:
+        return False
+    return SequenceMatcher(None, a, b).ratio() >= threshold
 
 
 def _fold(name: str) -> str:
@@ -146,7 +202,8 @@ def _clean_track(track: str) -> tuple[str, str | None, list[str]]:
     return track, artist_from_title, notes
 
 
-def classify(row: dict[str, Any], canonical: dict[str, str] | None = None) -> Decision:
+def classify(row: dict[str, Any], canonical: dict[str, str] | None = None,
+             artists: set[str] | None = None) -> Decision:
     artist = str(row.get("artist") or "").strip()
     track = str(row.get("track") or "").strip()
     folded_artist = _fold(artist)
@@ -164,13 +221,36 @@ def classify(row: dict[str, Any], canonical: dict[str, str] | None = None) -> De
     cleaned_artist, artist_notes = _clean_artist(artist)
     cleaned_track, from_title, track_notes = _clean_track(track)
 
-    if (from_title and cleaned_artist and cleaned_artist.lower() not in NULL_ARTIST
-            and _fold(from_title) != _fold(cleaned_artist)):
-        # The title credits a different act than the artist field. That is either a mashup naming
-        # its sources or a mistag, and both are his call: reassigning the artist silently would
-        # move a track to an act he never listened to.
-        return Decision("flag", "title-credits-another-act", cleaned_artist,
-                        f"{from_title} - {cleaned_track}",
+    joined = f"{from_title} - {cleaned_track}" if from_title else cleaned_track
+    parsed = parse_vs(joined)
+
+    if parsed is not None:
+        # "A vs. B": the pairing is the most valuable metadata in the collection, so it is kept in
+        # a structured field rather than left to be re-parsed from a title later.
+        vs_pair, title = parsed
+        mashup = _fold(cleaned_artist) in MASHUP_ARTISTS
+        return Decision("repair", "mashup-vs",
+                        cleaned_artist if mashup else vs_pair[0],
+                        title,
+                        {"vs": vs_pair, "artist_field": artist, "was_track": track})
+
+    if from_title and cleaned_artist and cleaned_artist.lower() not in NULL_ARTIST:
+        head = _fold(from_title)
+        if head == _fold(cleaned_artist) or _similar(head, _fold(cleaned_artist)):
+            # "Air - Clouds Up" with artist already "Air": the artist is duplicated in the title.
+            return Decision("repair", "duplicate-prefix", cleaned_artist, cleaned_track,
+                            {"was_track": track})
+        if artists is not None and head not in artists:
+            # The head is not an act in this collection, so the dash is part of the title
+            # ("Ahulili - Hawa", "Chapter03:AnExpandingUniverse - Track02"), not a credit.
+            return Decision("keep", "clean", cleaned_artist, joined)
+        if _fold(cleaned_artist) in MASHUP_ARTISTS:
+            return Decision("repair", "mashup-credit", cleaned_artist, joined,
+                            {"vs": [from_title, cleaned_artist], "artist_field": artist,
+                             "was_track": track})
+        # A real act's name in the title of someone else's row: a cover, a guest spot, or a
+        # mashup by an act we do not recognise. His call, counted separately.
+        return Decision("flag", "title-credits-another-act", cleaned_artist, joined,
                         {"artist_field": artist, "title_credit": from_title})
 
     if MULTI_CREDIT.match(cleaned_artist) and cleaned_artist.count("/") >= 3:
@@ -281,6 +361,7 @@ def clean(rows: Sequence[dict[str, Any]], out_dir: Path, *, purge: bool = True) 
     by reading the manifests.
     """
     canonical = build_canonical(rows)
+    artists = build_artist_set(rows)
     report = CleanReport(rows=len(rows))
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -290,7 +371,7 @@ def clean(rows: Sequence[dict[str, Any]], out_dir: Path, *, purge: bool = True) 
     spoken: list[dict[str, Any]] = []
 
     for row in rows:
-        decision = classify(row, canonical)
+        decision = classify(row, canonical, artists)
         report.bump(f"{decision.action}:{decision.rule}")
         if decision.action == "purge":
             report.purged += 1
@@ -323,6 +404,8 @@ def clean(rows: Sequence[dict[str, Any]], out_dir: Path, *, purge: bool = True) 
         out = dict(row)
         out["artist"] = decision.artist
         out["track"] = decision.track
+        if decision.evidence.get("vs"):
+            out["vs"] = decision.evidence["vs"]
         if changed:
             out["repaired_from"] = {
                 "artist": str(row.get("artist") or ""),

@@ -78,3 +78,45 @@ def test_clean_writes_a_receipt_and_never_touches_the_input(tmp_path) -> None:
     manifest = (tmp_path / "purge-manifest.jsonl").read_text().strip().splitlines()
     assert len(manifest) == 1 and "(null)" in manifest[0]
     assert len((tmp_path / "scrobbles.repaired.ndjson").read_text().strip().splitlines()) == 1
+
+
+def test_a_parenthetical_vs_credit_becomes_a_structured_pairing() -> None:
+    decision = classify(_row("DJ Lobsterdust", "Train It Up (The Clash vs. Marvin Gaye)"))
+    assert (decision.action, decision.artist, decision.track) == (
+        "repair", "DJ Lobsterdust", "Train It Up"
+    )
+    assert decision.evidence["vs"] == ["The Clash", "Marvin Gaye"]
+
+
+def test_a_three_way_vs_keeps_every_act() -> None:
+    decision = classify(
+        _row("DJ Lobsterdust", "Put On The Red Light (Police vs. Coldplay vs. Thin White Duke)")
+    )
+    assert decision.evidence["vs"] == ["Police", "Coldplay", "Thin White Duke"]
+
+
+def test_a_leading_vs_credit_is_kept_and_the_title_left_intact() -> None:
+    decision = classify(
+        _row("DJ Lobsterdust", "Beastie Boys vs. Michael Zager Band - DiscoRumpChant")
+    )
+    assert decision.evidence["vs"] == ["Beastie Boys", "Michael Zager Band"]
+    assert decision.artist == "DJ Lobsterdust"
+
+
+def test_a_dash_that_is_not_a_credit_is_left_alone() -> None:
+    """Only an act we actually have in the collection counts as a credit."""
+    decision = classify(_row("Gabby Pahinui", "Ahulili - Hawa"), None, {"gabby pahinui"})
+    assert (decision.action, decision.track) == ("keep", "Ahulili - Hawa")
+
+
+def test_a_duplicated_artist_prefix_is_stripped_even_with_a_spelling_variant() -> None:
+    decision = classify(_row("Missy Elliott", "missy elliot - all my people"))
+    assert (decision.action, decision.track) == ("repair", "all my people")
+
+
+def test_a_credit_we_cannot_resolve_stays_flagged() -> None:
+    decision = classify(
+        _row("Badasss Cinema", "Earth, Wind & Fire - Sweetback's Theme"),
+        None, {"badasss cinema", "earth wind and fire"},
+    )
+    assert decision.action == "flag"

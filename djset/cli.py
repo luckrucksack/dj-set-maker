@@ -1906,9 +1906,10 @@ def _cmd_library_clean(args: argparse.Namespace):
     out_dir = lib.home / "repair"
     if args.dry_run:
         canonical = libclean.build_canonical(rows)
+        artists = libclean.build_artist_set(rows)
         counts: dict[str, int] = {}
         for row in rows:
-            decision = libclean.classify(row, canonical)
+            decision = libclean.classify(row, canonical, artists)
             counts[f"{decision.action}:{decision.rule}"] = (
                 counts.get(f"{decision.action}:{decision.rule}", 0) + 1
             )
