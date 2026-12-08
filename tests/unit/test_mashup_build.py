@@ -107,6 +107,40 @@ def test_the_ceiling_is_respected_and_the_target_is_reported_honestly(tmp_path):
     assert plan["loudness_shortfall_db"] == pytest.approx(-14.0 - plan["lufs"], abs=0.01)
 
 
+def test_the_published_peak_is_held_by_the_meter_that_publishes_it(tmp_path):
+    """The plan's true_peak_db must clear the ceiling under the meter that produced the number.
+
+    Two true-peak meters live in this codebase: `djset.mix.dsp`'s, which the mastering loop uses
+    to bound the peak, and `djset.render.measure`'s, which the plan reports. They are separate
+    implementations and on a real dense render they disagreed by 0.016 dB — the loop held -1.000
+    while the published figure read -0.984. A render that satisfies the loop and publishes a
+    number over the ceiling has not met its own promise, so the reporting meter gets the last
+    word. This asserts the invariant on the written file, not on the in-memory array.
+    """
+    from djset.render import measure as reported
+
+    bpm = 120.0
+    lead = _click_track(tmp_path / "lead.wav", bpm, freq=220.0)
+    bed = _click_track(tmp_path / "bed.wav", bpm, freq=330.0)
+    grid = _grid(bpm, n=32)
+    spec = MashupSpec(
+        name="published-peak",
+        lead=Layer("lead", str(lead), "vocal", grid, grid[::4], bpm),
+        bed=Layer("bed", str(bed), "instrumental", grid, grid[::4], bpm),
+        seconds=4.0,
+        target_lufs=-9.0,  # hot enough that the ceiling, not the target, decides the gain
+        ceiling_db=-1.0,
+    )
+    out = tmp_path / "out.wav"
+    plan = build_mashup(spec, out)
+
+    audio, sr = sf.read(out, dtype="float32", always_2d=True)
+    on_disk = float(reported.measure(audio, sr, want_lra=False).true_peak_db)
+    assert on_disk <= -1.0 + 1e-6, f"file measures {on_disk:+.4f} dBTP against a -1.0 ceiling"
+    assert plan["true_peak_db"] <= -1.0 + 1e-6
+    assert plan["clipped_samples"] == 0
+
+
 def test_the_same_spec_renders_the_same_bytes(tmp_path):
     bpm = 128.0
     lead = _click_track(tmp_path / "lead.wav", bpm, freq=250.0)

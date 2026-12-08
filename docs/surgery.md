@@ -551,6 +551,53 @@ which does not recognise AAC: hand it a library preview (`.m4a`) and it fails im
 `LibsndfileError: Format not recognised`, before the model loads. Decode to WAV first — that is
 what the mashup pipeline does, and every batch separation since has run on decoded WAVs.
 
+### 5.2 Whose time is it: the band grids, he does not
+
+An earlier commit (`96fc8b5`) claimed *"studio recordings do hold time — the same measure on his
+2003-2009 albums returns 8.6-11.0 ms residuals, so those leads grid."* **That number was the
+band.** It was measured on the un-separated recording, voice plus whatever he was playing, and
+reported as if it described his voice. The same measure on the separated stem, on the same
+tracks, says something else:
+
+| track | band lattice (the excerpt) | separated vocal stem |
+| --- | --- | --- |
+| Freedom | 181.95 BPM, 9.15 ms, trusted | 70.98 BPM, **1178.5 ms**, untrusted |
+| High Horse | 127.95 BPM, 8.58 ms, trusted | **cannot fit** — 1 beat detected |
+| Light of Day | 120.00 BPM, 10.10 ms, trusted | 104.55 BPM, **1671.9 ms**, untrusted |
+| Lost in My Infinite Memory | 161.99 BPM, 10.96 ms, trusted | 17.56 BPM, **2046.6 ms**, untrusted |
+| Without You | 139.97 BPM, 8.70 ms, trusted | **cannot fit** — 3 beats detected |
+
+**The finding, corrected: he has no metronomic grid anywhere in his catalogue.** The
+accompaniment holds time on a studio album; he does not, on any of it. Across the 36-track
+survey exactly five distinct tracks give the band a trusted lattice under 11 ms — those five are
+the five rendered here — and **not one of them** gives his separated voice a trusted lattice:
+the stem fit either fails outright or returns a tempo that is not a tempo. He is the constant;
+the band is the variable. The boombox finding is unmodified by this and was always the same
+finding.
+
+**What the pipeline does with that.** The excerpt is still cut on the band's lattice — it is the
+only clock in the file, and it is the right thing to cut on — and placed so the band's downbeat
+lands on the bed's downbeat. His voice is rendered at natural speed (ratio 1.0) and nothing
+corrects it. The report keeps the two apart by name: `band_grid_*` is the placement lattice,
+`lead_*` is his own stem, and `drift_ms_at_excerpt_end` is `null` with `drift_measurable: false`
+wherever the stem yields no lattice of its own. Unmeasurable is reported as unmeasurable; the
+band's 9 ms is never printed under his name.
+
+**Drift, and why the render is not centre-anchored.** A monotonic wander would argue for
+anchoring the excerpt's middle to a downbeat instead of its start, halving the worst-case miss
+at both ends. It is not measurable here. Two independent routes agree: the stem fit gives no
+clock to measure against, and a direct phase search — the lag of his onset energy against the
+band's lattice, in thirds of a 30 s excerpt — comes back with a peak-to-median contrast of only
+1.14-1.51 on all five tracks, with third-to-third lags jumping by hundreds of milliseconds in
+both directions. That is scatter larger than the measurement resolves, not a drift. Centre
+anchoring would be a change with no evidence behind it, so it is not done; the anchor stays on
+the band's downbeat and the number stays null until a lead exists whose own timing is
+measurable.
+
+A loose voice over a steady bed is a legitimate aesthetic — that is what these five renders
+are. They are not, and were never, a gridded lead sitting on a gridded bed.
+
+
 
 ---
 

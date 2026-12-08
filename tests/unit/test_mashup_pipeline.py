@@ -9,6 +9,7 @@ the bed down everywhere instead of under the voice.
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 import pytest
@@ -204,3 +205,81 @@ def test_chroma_relation_finds_the_rotation_that_aligns_and_says_which(tmp_path)
     # Roll, not interval: moving the bed's chroma seven bins up the circle is what aligns D to A.
     assert got["chroma_best_roll_semitones"] == 7
     assert got["chroma_best_correlation"] > got["chroma_correlation"]
+
+
+# ------------------------------------------------- the band's time is not the lead's timing
+
+
+def _vm(**over):
+    """A VocalMeasure shaped like the real Freedom one: band grids, stem does not."""
+    base: dict[str, Any] = dict(
+        bpm=181.958,
+        beats=[i * 0.33 for i in range(91)],
+        downbeats=[i * 1.32 for i in range(23)],
+        residual_ms=9.15,
+        trusted=True,
+        excerpt_residual_ms=8.9,
+        drift_cents=-0.3,
+        drift_ms_end=-7.0,
+        articulation=1.0,
+        pulse_strength=0.18,
+        pulse_bpm=161.5,
+        vocal_bpm=70.976,
+        vocal_residual_ms=1178.54,
+        vocal_trusted=False,
+        vocal_n_beats=37,
+        vocal_excerpt_residual_ms=None,
+        vocal_drift_cents=None,
+        vocal_drift_ms_end=None,
+        key="E major",
+        camelot="12B",
+        key_confidence=0.5,
+        mid_lufs=-16.07,
+        out_of_band_db=-20.62,
+        n_beats=91,
+    )
+    base.update(over)
+    return pipeline.VocalMeasure(**base).as_dict()
+
+
+def test_the_band_grid_is_never_reported_under_the_leads_name():
+    """The defect this split naming exists to prevent, pinned.
+
+    Freedom's band grids at 9 ms; his separated voice cannot be fitted at all (70.98 BPM,
+    1178 ms, untrusted). The report used to carry the 9 ms as the lead's residual and label it
+    his stability. Both numbers must appear, each under its own name, and the untrusted one must
+    never be quietly dropped.
+    """
+    d = _vm()
+    assert d["band_grid_residual_ms"] == 9.15
+    assert d["band_grid_trusted"] is True
+    assert d["lead_fit_residual_ms"] == 1178.54
+    assert d["lead_fitted_bpm"] == 70.976
+    assert d["lead_grid_trusted"] is False
+    assert d["lead_measured_on"] == "separated vocal stem"
+
+
+def test_drift_is_null_when_his_stem_has_no_lattice_to_measure_it_against():
+    """Unmeasurable is not zero, and it must not borrow the band's -7 ms."""
+    d = _vm()
+    assert d["drift_ms_at_excerpt_end"] is None
+    assert d["drift_measurable"] is False
+    assert d["phasing"] is False
+
+
+def test_drift_is_reported_and_phasing_fires_when_his_own_lattice_supports_it():
+    d = _vm(
+        vocal_trusted=True,
+        vocal_bpm=120.0,
+        vocal_residual_ms=9.0,
+        vocal_excerpt_residual_ms=12.0,
+        vocal_drift_cents=-1.0,
+        vocal_drift_ms_end=-77.5,
+    )
+    assert d["drift_ms_at_excerpt_end"] == -77.5
+    assert d["drift_measurable"] is True
+    assert d["phasing"] is True
+
+    small = _vm(vocal_trusted=True, vocal_bpm=120.0, vocal_residual_ms=9.0,
+                vocal_drift_ms_end=-12.0)
+    assert small["phasing"] is False

@@ -1063,6 +1063,19 @@ def _cmd_mashup_status(args: argparse.Namespace) -> tuple[int, int, dict[str, An
     return 0, _SCHEMA_VERSION, status, [], [], human
 
 
+def _lead_timing_line(vocal_measure: Any) -> str:
+    """One line about his timing, measured on the stem. Never the band's number."""
+    if vocal_measure.vocal_bpm is None:
+        return "no lattice of its own -- the tracker cannot fit his separated voice at all"
+    base = (
+        f"{vocal_measure.vocal_bpm:.2f} BPM, {vocal_measure.vocal_residual_ms:.0f} ms residual, "
+        f"{'trusted' if vocal_measure.vocal_trusted else 'untrusted'}"
+    )
+    if vocal_measure.vocal_trusted and vocal_measure.vocal_drift_ms_end is not None:
+        return f"{base}, drift {vocal_measure.vocal_drift_ms_end:+.1f} ms to the excerpt end"
+    return f"{base} -- drift not measurable without a lattice of his own"
+
+
 def _cmd_mashup_build(args: argparse.Namespace, cfg: Config) -> tuple[int, int, dict[str, Any], list[dict], list[dict], list[str]]:
     """Separate, measure, gate and render one pairing. The plan is written beside the render."""
     from djset.mashup import pipeline
@@ -1090,8 +1103,10 @@ def _cmd_mashup_build(args: argparse.Namespace, cfg: Config) -> tuple[int, int, 
         except pipeline.SeparatorUnavailable as exc:
             raise UsageError(str(exc)) from exc
 
-    # The grid comes from his recording, not from the isolated voice: a solo singer gives the
-    # tracker almost nothing rhythmic, and the stem-only fit is reported as evidence of that.
+    # The placement lattice comes from his recording, not from the isolated voice: a solo singer
+    # gives the tracker almost nothing rhythmic. That lattice is the *band's* time -- it is the
+    # only clock in the file and the right thing to cut on -- and his own stem fit is measured
+    # separately and reported separately, because it is the audio that actually gets rendered.
     vocal_measure = pipeline.measure_vocal(separation["path"], grid_source=lead_src)
     bed_beats, bed_downbeats, bed_clock = pipeline.measure_bed_grid(bed_src)
     # The bed's measurements live in the library catalogue (analysis/file/curation), not in the
@@ -1160,19 +1175,37 @@ def _cmd_mashup_build(args: argparse.Namespace, cfg: Config) -> tuple[int, int, 
         "tempo_relation": ratio,
         "key_second_opinion": chroma,
         "phasing": {
-            "drift_ms_at_excerpt_end": round(vocal_measure.drift_ms_end, 1),
-            "phasing_render": bool(abs(vocal_measure.drift_ms_end) > 50.0),
+            # Drift is his, or it is nothing. The stem has to yield a lattice before a drift
+            # figure can mean anything, and on this material it usually does not -- so this is
+            # null and `phasing_render` is false because there is no measurement, not because
+            # the measurement came back small.
+            "drift_ms_at_excerpt_end": (
+                None
+                if not vocal_measure.vocal_trusted or vocal_measure.vocal_drift_ms_end is None
+                else round(vocal_measure.vocal_drift_ms_end, 1)
+            ),
+            "drift_measurable": bool(
+                vocal_measure.vocal_trusted and vocal_measure.vocal_drift_ms_end is not None
+            ),
+            "phasing_render": bool(
+                vocal_measure.vocal_trusted
+                and vocal_measure.vocal_drift_ms_end is not None
+                and abs(vocal_measure.vocal_drift_ms_end) > 50.0
+            ),
+            "lead_grid_trusted": vocal_measure.vocal_trusted,
+            "band_grid_residual_ms": round(vocal_measure.excerpt_residual_ms, 2),
             "note": (
-                "his voice is rendered at natural speed: the lead's stretch ratio is 1.0 by "
-                "construction (master_bpm is his own fitted tempo), so his drift is never "
-                "corrected. Where it accumulates past 50 ms against a steady bed the render "
-                "phases on purpose -- a Reich-like drift -- and that is recorded here rather "
-                "than removed."
+                "his voice is rendered at natural speed (the lead's stretch ratio is 1.0 by "
+                "construction), so nothing corrects his timing. Drift would be measured on the "
+                "separated stem and flagged past 50 ms against the bed's lattice; where the "
+                "stem yields no lattice of its own the figure is null, because a drift measured "
+                "on the band would be the band's timing wearing his name."
             ),
         },
         "gate": {
             "stretch_within_limit": ratio["within_limit"],
-            "grid_trusted": vocal_measure.trusted,
+            "band_grid_trusted": vocal_measure.trusted,
+            "lead_grid_trusted": vocal_measure.vocal_trusted,
             "low_articulation": vocal_measure.articulation is not None
             and vocal_measure.articulation < 0.479,
             "bed_pulse_ok": facts.pulse is None or facts.pulse >= 0.35,
@@ -1198,9 +1231,10 @@ def _cmd_mashup_build(args: argparse.Namespace, cfg: Config) -> tuple[int, int, 
     written = pipeline.write_measurements(plan, plan_path)
     human = [
         f"rendered {filename(lead_track, bed_track)}",
-        f"  lead: {lead_track} -- {vocal_measure.bpm:.2f} BPM fitted, "
-        f"{vocal_measure.excerpt_residual_ms:.1f} ms from the grid, "
-        f"{vocal_measure.drift_cents:+.1f} cents first half to second",
+        f"  cut on: {lead_track} -- the band's grid: {vocal_measure.bpm:.2f} BPM, "
+        f"{vocal_measure.excerpt_residual_ms:.1f} ms residual "
+        f"({vocal_measure.drift_cents:+.1f} cents first half to second)",
+        f"  lead:  his stem -- {_lead_timing_line(vocal_measure)}",
         f"  bed:  {bed_track} -- {bed_clock.bpm:.2f} BPM, stretched "
         f"{ratio['stretch_pct']:+.2f} % at {ratio['ratio_label']}",
         f"  key:  {vocal_measure.camelot or '?'} vs {facts.camelot or '?'} "

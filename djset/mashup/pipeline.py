@@ -325,13 +325,18 @@ def separate_vocal(
 class VocalMeasure:
     """What his voice measured as a lead. Every field is measured, none inferred.
 
-    ``beats`` is the grid the render is placed on, and it is measured on ``grid_source`` — his
-    own recording, voice plus whatever he was playing. That is deliberate. On the separated
-    voice alone beat_this has almost nothing rhythmic to lock to: on "Casper the Friendly Ghost"
-    it returned 64.5 BPM with a 5.25 s residual and ``trusted: False``, which is a grid invented
-    from a solo singer's phrasing, not his time. His time lives in the guitar, so the grid comes
-    from the recording, and the vocal-only fit is reported beside it as the evidence that it
-    cannot be used.
+    Two things are being measured and they are not the same thing, so they are kept apart in
+    the field names. ``band_*`` is the placement lattice, fitted on ``grid_source`` — his own
+    recording, voice plus whatever he was playing. That is the only clock in the file and it is
+    the right thing to cut on. It is not evidence about his timing: on five studio tracks the
+    band grids at 8.7-10.7 ms residual while the separated voice, measured the same way, cannot
+    be fitted at all (one to three beats detected, or 700-2700 ms residual). He is the constant
+    and the accompaniment is the variable.
+
+    ``lead_*`` is his own timing, fitted on the separated stem — the audio that is actually
+    rendered. Where that stem yields no lattice, those fields are ``None`` and drift is
+    ``None`` with it: unmeasurable, not zero. Reporting the band's 9 ms under his name was a
+    real defect in this pipeline, and the split naming is what stops it recurring.
     """
 
     bpm: float
@@ -348,6 +353,10 @@ class VocalMeasure:
     vocal_bpm: float | None
     vocal_residual_ms: float | None
     vocal_trusted: bool | None
+    vocal_n_beats: int | None
+    vocal_excerpt_residual_ms: float | None
+    vocal_drift_cents: float | None
+    vocal_drift_ms_end: float | None
     key: str | None
     camelot: str | None
     key_confidence: float | None
@@ -356,25 +365,40 @@ class VocalMeasure:
     n_beats: int
 
     def as_dict(self) -> dict[str, Any]:
+        # Drift is only a fact about *him* where his voice yields a lattice of its own. Without
+        # one there is nothing to measure drift against, and null says so; quoting the band's
+        # wander under his name is the defect this block exists to make impossible.
+        lead_drift = self.vocal_drift_ms_end if self.vocal_trusted else None
         return {
-            "fitted_bpm": round(self.bpm, 3),
-            "grid_source": "his recording (voice + his own accompaniment)",
-            "n_beats": self.n_beats,
-            "grid_residual_ms": round(self.residual_ms, 2),
-            "grid_trusted": self.trusted,
-            "excerpt_residual_ms": round(self.excerpt_residual_ms, 2),
-            "tempo_drift_cents": round(self.drift_cents, 1),
-            # How far his performance has wandered from the fitted line by the end of the
-            # excerpt. This is the number that decides whether the render phases: under about
-            # 50 ms it reads as human phrasing, past it the drift is audible against a steady
-            # bed, and that is a decision recorded here rather than an accident found by ear.
-            "drift_ms_at_excerpt_end": round(self.drift_ms_end, 1),
-            "phasing": bool(abs(self.drift_ms_end) > 50.0),
-            "vocal_only_bpm": None if self.vocal_bpm is None else round(self.vocal_bpm, 3),
-            "vocal_only_residual_ms": (
+            # ---- the placement lattice: the band's clock, and named as the band's ----
+            "band_grid_source": "his recording (voice + his own accompaniment)",
+            "band_grid_bpm": round(self.bpm, 3),
+            "band_grid_n_beats": self.n_beats,
+            "band_grid_residual_ms": round(self.residual_ms, 2),
+            "band_grid_trusted": self.trusted,
+            "band_excerpt_residual_ms": round(self.excerpt_residual_ms, 2),
+            "band_tempo_drift_cents": round(self.drift_cents, 1),
+            # ---- his timing, measured on the separated voice: the thing actually rendered ----
+            "lead_measured_on": "separated vocal stem",
+            "lead_fitted_bpm": None if self.vocal_bpm is None else round(self.vocal_bpm, 3),
+            "lead_fit_residual_ms": (
                 None if self.vocal_residual_ms is None else round(self.vocal_residual_ms, 2)
             ),
-            "vocal_only_grid_trusted": self.vocal_trusted,
+            "lead_grid_trusted": self.vocal_trusted,
+            "lead_n_beats": self.vocal_n_beats,
+            "lead_excerpt_residual_ms": (
+                None if self.vocal_excerpt_residual_ms is None
+                else round(self.vocal_excerpt_residual_ms, 2)
+            ),
+            "lead_drift_cents": (
+                None if self.vocal_drift_cents is None else round(self.vocal_drift_cents, 1)
+            ),
+            # How far his performance has wandered from his own fitted line by the end of the
+            # excerpt. Under about 50 ms it reads as human phrasing; past it the drift is
+            # audible against a steady bed. Null means unmeasurable, not zero.
+            "drift_ms_at_excerpt_end": None if lead_drift is None else round(lead_drift, 1),
+            "drift_measurable": lead_drift is not None,
+            "phasing": bool(lead_drift is not None and abs(lead_drift) > 50.0),
             "articulation": None if self.articulation is None else round(self.articulation, 4),
             "articulation_floor": _LEAD_ARTICULATION_FLOOR,
             "low_articulation": (
@@ -488,13 +512,30 @@ def measure_vocal(
     # The vocal-only fit, kept as evidence rather than as a fallback.
     vocal_bpm = vocal_residual = None
     vocal_trusted = None
+    vocal_n_beats = vocal_excerpt_residual = vocal_drift_cents = vocal_drift_ms_end = None
     if grid_path != p:
         v_beats, _ = _beats(p)
+        vocal_n_beats = len(v_beats)
         if len(v_beats) >= 4:
             v_clock = robust_clock(v_beats)
             vocal_bpm, vocal_residual, vocal_trusted = (
                 v_clock.bpm, v_clock.residual_ms, v_clock.trusted,
             )
+            # His drift, on his own beats. This is only meaningful where the stem yields a
+            # lattice of its own; where it does not, the numbers stay None rather than borrowing
+            # the band's, which is what this pipeline used to do and what made the report lie.
+            v_in = [b for b in v_beats if b <= end_s]
+            if len(v_in) >= 8:
+                vi = np.arange(len(v_in), dtype=np.float64)
+                v_period, v_t0 = np.polyfit(vi, np.asarray(v_in), 1)
+                v_r = (np.asarray(v_in) - (v_t0 + v_period * vi)) * 1000.0
+                vocal_excerpt_residual = float(np.sqrt(np.mean(v_r**2)))
+                vocal_drift_ms_end = float(v_r[-1])
+                v_half = len(v_in) // 2
+                if v_half >= 4 and len(v_in) - v_half >= 4:
+                    vocal_drift_cents = 1200.0 * math.log2(
+                        robust_clock(v_in[v_half:]).bpm / robust_clock(v_in[:v_half]).bpm
+                    )
 
     # librosa 1.0.1's onset_strength takes a (N, 1) array for a *multichannel* signal and hangs
     # on it (it warns about a one-sample input and never returns). The decode returns exactly
@@ -540,6 +581,10 @@ def measure_vocal(
         vocal_bpm=vocal_bpm,
         vocal_residual_ms=vocal_residual,
         vocal_trusted=vocal_trusted,
+        vocal_n_beats=vocal_n_beats,
+        vocal_excerpt_residual_ms=vocal_excerpt_residual,
+        vocal_drift_cents=vocal_drift_cents,
+        vocal_drift_ms_end=vocal_drift_ms_end,
         key=_v("key"),
         camelot=_v("camelot"),
         key_confidence=_v("key_confidence"),

@@ -471,6 +471,15 @@ def _master(
             audio = (audio * db_to_gain(ceiling_db - tp)).astype(np.float32)
             limited = limit(audio, sr, ceiling_db=ceiling_db)
             audio = limited.audio
+    # The loop bounds the peak with `djset.mix.dsp`'s meter, but the plan *reports*
+    # `djset.render.measure`'s number, and the two are different implementations: on one real
+    # render they disagreed by 0.016 dB, which is enough for the published figure to name a peak
+    # the render never held. The instrument that reports has the last word. A uniform trim is a
+    # scale, so it cannot create a new peak, and it is the final operation, so nothing after it
+    # can push the peak back up.
+    reported_tp = float(meter.measure(audio, sr, want_lra=False).true_peak_db)
+    if reported_tp > ceiling_db:
+        audio = (audio * db_to_gain(ceiling_db - reported_tp)).astype(np.float32)
     return audio, limited
 
 
@@ -997,12 +1006,18 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
         "lead": {
             "label": spec.lead.label,
             "role": spec.lead.role,
-            "fitted_bpm": round(lead_clock.bpm, 3),
-            "fit_residual_ms": round(lead_clock.residual_ms, 2),
+            # These are the *band's* numbers. The lattice this layer is cut on is fitted to his
+            # recording -- voice plus whatever he was playing -- because that is the only clock
+            # in the file. They are not evidence about his timing: his own stem fit is measured
+            # and reported separately in source_measurements.vocal under the lead_* keys, and on
+            # this material it usually has no trusted lattice at all.
+            "lattice_measured_on": "band (his recording: voice + accompaniment)",
+            "band_lattice_bpm": round(lead_clock.bpm, 3),
+            "band_lattice_residual_ms": round(lead_clock.residual_ms, 2),
             # The residual over the beats actually used. The whole-file number says whether the
-            # record is a constant-tempo performance; this one says whether *this entry* is
-            # placed, and it is the one the warning is read from.
-            "excerpt_residual_ms": round(_lead_excerpt_residual, 2),
+            # band holds tempo; this one says whether *this entry* is placed, and it is the one
+            # the warning is read from.
+            "band_lattice_excerpt_residual_ms": round(_lead_excerpt_residual, 2),
             "db_bpm_hint": spec.lead.bpm_hint,
             "ratio": round(ratio_lead, 6),
             "cents": round(1200 * math.log2(ratio_lead), 2),
