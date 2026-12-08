@@ -39,7 +39,7 @@ __all__ = [
     "Fingerprint",
     "AcoustIDHit",
     "fpcalc",
-    "keys_from_env",
+    "keys",
     "fpcalc_raw",
     "similarity",
     "lookup",
@@ -164,12 +164,15 @@ def similarity(left: list[int], right: list[int]) -> float:
     return dot / (norm_left * norm_right)
 
 
-def keys_from_env() -> tuple[str | None, str | None]:
-    """(application key, user key) from the environment. Never stored in the catalog."""
-    return (
-        os.environ.get("DJSET_ACOUSTID_KEY") or None,
-        os.environ.get("DJSET_ACOUSTID_USER") or None,
-    )
+def keys() -> tuple[str | None, str | None]:
+    """(application key, user key): the environment first, then the 0600 file.
+
+    Resolved through :mod:`djset.library.credentials` so a key survives the shell it was pasted
+    into, and so neither value is ever written to the catalog or a cached URL.
+    """
+    from .credentials import acoustid_keys
+
+    return acoustid_keys()
 
 
 def lookup(

@@ -39,6 +39,11 @@ __all__ = ["IdentifyReport", "identify", "filename_guess", "ACCEPT"]
 #: 4 = invalid API key, 5 = invalid user key. See https://acoustid.org/webservice.
 _CREDENTIAL_REFUSALS: frozenset[int] = frozenset({4, 5})
 
+#: 21 ``user_key_required``: AcoustID starts requiring the ``user=`` parameter on lookups from
+#: 2027-01-01. Today a missing user key is a warning and a fallback, not a failure — but a build
+#: that never mentions it has a hard expiry date a month out, so it is counted and reported.
+_USER_KEY_REQUIRED = 21
+
 #: Acceptance thresholds. Numbers, not adjectives, and every one of them is a dial:
 #: AcoustID's fingerprint score is a genuine similarity, so 0.90 is strict-but-fair; MusicBrainz's
 #: search score is a word-overlap heuristic that happily returns 92 for the wrong artist, so the
@@ -54,6 +59,16 @@ _TRACK_PREFIX = re.compile(r"^\s*(?P<disc>\d{1,2})[-.](?P<track>\d{1,3})\s*[-.)]
 _TRACK_ONLY = re.compile(r"^\s*(?P<track>\d{1,3})\s*[-.)]\s+")
 
 
+_JUNK_NAMES = {"unknown", "unknown artist", "unknown album", "various", "various artists",
+               "no artist", "untitled", "track", "audio"}
+
+
+def _plausible(text: str) -> bool:
+    """Is this a name, or the absence of one dressed up as a name?"""
+    folded = " ".join(text.strip().lower().split())
+    return bool(folded) and folded not in _JUNK_NAMES and len(folded) > 1
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -66,8 +81,12 @@ class IdentifyReport:
     ambiguous: int = 0
     quarantined: int = 0
     unidentified: int = 0
+    tags_resolved: int = 0
+    acoustid_miss: int = 0
     skipped: int = 0
     no_acoustid_key: bool = False
+    no_acoustid_user: bool = False
+    acoustid_user_required: int = 0
     requests: int = 0
     cache_hits: int = 0
     quarantine: list[dict[str, Any]] = field(default_factory=list)
@@ -80,8 +99,12 @@ class IdentifyReport:
             "ambiguous": self.ambiguous,
             "quarantined": self.quarantined,
             "unidentified": self.unidentified,
+            "tags_resolved": self.tags_resolved,
+            "acoustid_miss": self.acoustid_miss,
             "skipped": self.skipped,
             "no_acoustid_key": self.no_acoustid_key,
+            "no_acoustid_user": self.no_acoustid_user,
+            "acoustid_user_required": self.acoustid_user_required,
             "requests": self.requests,
             "cache_hits": self.cache_hits,
             "quarantine": self.quarantine,
@@ -142,6 +165,8 @@ def identify(
     http: PoliteHTTP | None = None,
     limit: int | None = None,
     recheck: bool = False,
+    recheck_all: bool = False,
+    fingerprint: str = "when-needed",
     use_acoustid: bool = True,
     use_musicbrainz: bool = True,
     progress: Callable[[int, int], None] | None = None,
@@ -152,13 +177,28 @@ def identify(
     fpcalc_available = acoustid.available()
     if not fpcalc_available:
         report.no_fingerprint_tool = True
-    client_key, user_key = acoustid.keys_from_env()
+    client_key, user_key = acoustid.keys()
     if use_acoustid and not client_key:
         report.no_acoustid_key = True
+    if use_acoustid and client_key and not user_key:
+        # Warn once, then carry on: lookups still answer today, and the run that needs the user
+        # key is the one after 2027-01-01. Silence here would be a date bomb.
+        report.no_acoustid_user = True
 
     if rows is None:
         where = "missing_at IS NULL AND probe_ok = 1 AND decode_ok IS NOT 0"
-        if not recheck:
+        if recheck_all:
+            pass
+        elif recheck:
+            # Cheap revisit: only files that are still undecided or were left without an answer.
+            # A resolved file is not re-fingerprinted, because the answer will not have changed
+            # and the request would be paid again for nothing.
+            where += (
+                " AND (file_id NOT IN (SELECT file_id FROM identity)"
+                " OR file_id IN (SELECT file_id FROM identity"
+                " WHERE state IN ('unidentified','ambiguous')))"
+            )
+        else:
             where += (
                 " AND file_id NOT IN (SELECT file_id FROM identity "
                 "WHERE state IN ('resolved','ambiguous','unidentified'))"
@@ -194,6 +234,33 @@ def identify(
         guessed = filename_guess(path)
         artist, artist_source = _text_of(row, "artist", guessed)
         title, title_source = _text_of(row, "title", guessed)
+
+        # Measured 2026-12-08: AcoustID covers 1 of 6 thirty-second previews, and it covers them
+        # *because* they are short and faded. A file whose own tags already name the artist and the
+        # track needs no fingerprint and no request — the fingerprint is the fallback for the
+        # strays, the mixtapes and the ``Unknown Artist`` folders, which is exactly what it is
+        # good at. ``--fingerprint always`` restores the old order.
+        if (
+            fingerprint == "when-needed"
+            and artist and title
+            and artist_source == "tags" and title_source == "tags"
+            and _plausible(artist) and _plausible(title)
+        ):
+            catalog.set_identity(
+                conn, file_id, state="resolved", method="tags", confidence=None,
+                reason="artist and title from the file's own tags; no lookup needed",
+                resolved_at=_now(),
+            )
+            catalog.add_claim(conn, file_id=file_id, field="artist", value=artist,
+                              source="tag", confidence=1.0, fetched_at=_now())
+            catalog.add_claim(conn, file_id=file_id, field="title", value=title,
+                              source="tag", confidence=1.0, fetched_at=_now())
+            report.resolved += 1
+            report.tags_resolved += 1
+            conn.commit()
+            if progress is not None and (index % 25 == 0 or index == len(pending)):
+                progress(index, len(pending))
+            continue
         if artist and artist_source == "filename":
             catalog.add_claim(conn, file_id=file_id, field="artist", value=artist,
                               source="filename", confidence=0.3, fetched_at=_now())
@@ -210,7 +277,7 @@ def identify(
             artist=artist,
             title=title,
             duration_s=file_duration,
-            client_key=client_key if use_acoustid else None,
+            client_key=client_key if (use_acoustid and fingerprint != "never") else None,
             user_key=user_key,
             use_musicbrainz=use_musicbrainz,
             report=report,
@@ -255,9 +322,16 @@ def _resolve(
 ) -> dict[str, Any]:
     now = _now()
     candidates: list[dict[str, Any]] = []
+    looked_up = False
 
     # -- 1. fingerprint ---------------------------------------------------
-    if fingerprint is not None and client_key and http is not None:
+    if (
+        fingerprint is not None
+        and client_key
+        and http is not None
+        and report.acoustid_user_required == 0
+    ):
+        looked_up = True
         try:
             hits = acoustid.lookup(
                 http, fingerprint=fingerprint, client_key=client_key, user_key=user_key
@@ -272,10 +346,17 @@ def _resolve(
                     f"AcoustID rejected the application key ({exc}). Fix DJSET_ACOUSTID_KEY and "
                     "run identify again — nothing has been recorded against any file."
                 ) from exc
-            raise LibraryError(
-                f"identify stopped: {exc}. Nothing has been recorded against this file; "
-                "run identify again when the source is answering."
-            ) from exc
+            if exc.code == _USER_KEY_REQUIRED:
+                # Mandatory from 2027-01-01. Not a reason to stop a run or to call a file
+                # unidentified: fingerprint matching is unavailable for the rest of this run,
+                # tags and MusicBrainz are not. Fall through with no hits.
+                report.acoustid_user_required += 1
+                hits = []
+            else:
+                raise LibraryError(
+                    f"identify stopped: {exc}. Nothing has been recorded against this file; "
+                    "run identify again when the source is answering."
+                ) from exc
         strong = [h for h in hits if h.score >= ACCEPT["acoustid_score"] and h.recording_mbid]
         candidates = [
             {"mbid": h.recording_mbid, "score": h.score, "title": h.title,
@@ -353,16 +434,32 @@ def _resolve(
                     "candidates": candidates}
 
     # -- 3. nothing to go on ----------------------------------------------
-    if not title:
-        reason = "no artist or title to search with"
-    elif http is None:
-        reason = "no lookup available: this run had no network client"
-    elif artist is None:
-        reason = "no artist, and no lookup answered"
+    # A miss and a blank are different facts and the catalog keeps them apart. ``method='acoustid'``
+    # means a fingerprint was taken, sent, and AcoustID had nothing — a statement about the index,
+    # not about the file. ``method='none'`` means nothing was ever asked. Reading a miss as "this
+    # file is junk" is the mistake this split exists to prevent, and ``--recheck`` can revisit the
+    # first kind for one request each without re-fingerprinting.
+    if looked_up:
+        method = "acoustid"
+        reason = (
+            "AcoustID has no fingerprint match"
+            + (f" ({len(candidates)} result(s), none at the acceptance score)" if candidates else
+               " (no results)")
+        )
     else:
-        reason = "no confident match"
+        method = "none"
+        if not title:
+            reason = "no artist or title to search with"
+        elif http is None:
+            reason = "no lookup available: this run had no network client"
+        elif artist is None:
+            reason = "no artist, and no lookup answered"
+        else:
+            reason = "no confident match"
+    if method == "acoustid":
+        report.acoustid_miss += 1
     catalog.set_identity(
-        conn, file_id, state="unidentified", method="none", reason=reason,
+        conn, file_id, state="unidentified", method=method, reason=reason,
         detail=candidates or None, resolved_at=now,
     )
     return {"state": "unidentified", "reason": reason}

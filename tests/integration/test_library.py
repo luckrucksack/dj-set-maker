@@ -36,9 +36,12 @@ from djset.library import (
     acquire,
     analyze,
     catalog,
+    credentials,
     dedupe,
     enrich,
+    fetch as libfetch,
     identify,
+    itunes,
     musicbrainz,
     net,
     place,
@@ -49,6 +52,15 @@ from djset.library import (
 from djset.library import deezer, lastfm_tags
 from djset.errors import CredentialError
 from djset.library.paths import paths as library_paths
+
+@pytest.fixture(autouse=True)
+def _isolated_credentials(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """No test may read the real key store or inherit a key from the developer's shell."""
+    monkeypatch.setenv("DJSET_CREDENTIALS_DIR", str(tmp_path / "credentials"))
+    monkeypatch.delenv("DJSET_ACOUSTID_KEY", raising=False)
+    monkeypatch.delenv("DJSET_ACOUSTID_USER", raising=False)
+    return tmp_path / "credentials"
+
 
 pytestmark = pytest.mark.skipif(
     shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
@@ -203,7 +215,7 @@ def test_identify_offline_stores_the_print_and_says_why_it_stopped(tree: Path, c
 def test_identify_resolves_from_a_fingerprint_hit(tree: Path, conn, monkeypatch):
     connection, _ = conn
     scan.scan(connection, tree, jobs=2)
-    monkeypatch.setattr(acoustid, "keys_from_env", lambda: ("app-key", None))
+    monkeypatch.setattr(acoustid, "keys", lambda: ("app-key", None))
     monkeypatch.setattr(
         acoustid,
         "lookup",
@@ -230,7 +242,7 @@ def test_identify_resolves_from_a_fingerprint_hit(tree: Path, conn, monkeypatch)
 def test_identify_calls_a_tie_ambiguous_instead_of_guessing(tree: Path, conn, monkeypatch):
     connection, _ = conn
     scan.scan(connection, tree, jobs=2)
-    monkeypatch.setattr(acoustid, "keys_from_env", lambda: ("app-key", None))
+    monkeypatch.setattr(acoustid, "keys", lambda: ("app-key", None))
     monkeypatch.setattr(
         acoustid,
         "lookup",
@@ -252,7 +264,7 @@ def test_identify_calls_a_tie_ambiguous_instead_of_guessing(tree: Path, conn, mo
 def test_identify_uses_musicbrainz_text_when_there_is_no_print(tree: Path, conn, monkeypatch):
     connection, _ = conn
     scan.scan(connection, tree, jobs=2)
-    monkeypatch.setattr(acoustid, "keys_from_env", lambda: (None, None))
+    monkeypatch.setattr(acoustid, "keys", lambda: (None, None))
     monkeypatch.setattr(
         musicbrainz,
         "search_recording",
@@ -274,7 +286,7 @@ def test_identify_uses_musicbrainz_text_when_there_is_no_print(tree: Path, conn,
 def test_identify_quarantines_when_nothing_passes_the_gate(tree: Path, conn, monkeypatch):
     connection, _ = conn
     scan.scan(connection, tree, jobs=2)
-    monkeypatch.setattr(acoustid, "keys_from_env", lambda: (None, None))
+    monkeypatch.setattr(acoustid, "keys", lambda: (None, None))
     # Right title, wrong length: the duration gate is what stops this being accepted.
     monkeypatch.setattr(
         musicbrainz,
@@ -825,3 +837,386 @@ def test_best_claim_settles_by_source_rank_not_by_confidence(tree: Path, conn) -
         "SELECT value, source FROM v_best_claim WHERE file_id = ? AND field = 'artist'", (file_id,)
     ).fetchall()
     assert [tuple(row) for row in rows] == [("Same", "deezer")]
+
+
+# ------------------------------------------------------------------------ credentials & fetch
+
+
+def test_credentials_are_written_0600_and_read_back(tmp_path: Path) -> None:
+    written = credentials.save("acoustid", {"application": "APPKEY12345", "user": "USERKEY9876"})
+    assert written.stat().st_mode & 0o777 == 0o600
+    assert written.parent.stat().st_mode & 0o777 == 0o700
+    assert credentials.load("acoustid") == {"application": "APPKEY12345", "user": "USERKEY9876"}
+    assert credentials.insecure("acoustid") is False
+    # Redaction keeps two keys distinguishable without printing either.
+    assert "USERKEY9876" not in credentials.redact("USERKEY9876")
+
+
+def test_the_environment_overrides_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    credentials.save("acoustid", {"application": "FROM-FILE", "user": "USER-FROM-FILE"})
+    assert acoustid.keys() == ("FROM-FILE", "USER-FROM-FILE")
+    monkeypatch.setenv("DJSET_ACOUSTID_KEY", "FROM-ENV")
+    assert acoustid.keys() == ("FROM-ENV", "USER-FROM-FILE")
+
+
+def test_a_lookup_carries_both_keys_and_leaves_neither_in_the_catalog(conn) -> None:
+    """The proof that is possible without an approved application: the request, and the database."""
+    connection, _ = conn
+    seen: list[str] = []
+
+    def opener(url: str, timeout: float) -> tuple[int, bytes]:
+        seen.append(url)
+        return 200, json.dumps({"status": "ok", "results": []}).encode()
+
+    http = net.PoliteHTTP(connection, opener=opener, sleep=lambda _s: None)
+    acoustid.lookup(
+        http,
+        fingerprint=acoustid.Fingerprint(30.0, "AQADtEmi"),
+        client_key="APPLICATIONKEY11",
+        user_key="USERKEY22",
+    )
+    assert len(seen) == 1
+    assert "client=APPLICATIONKEY11" in seen[0]
+    assert "user=USERKEY22" in seen[0]
+
+    # A credential in a URL must not reach the database that gets copied and backed up.
+    connection.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+    db_path = Path(str(connection.execute("PRAGMA database_list").fetchone()[2]))
+    assert db_path.exists()
+    raw = db_path.read_bytes()
+    assert b"api.acoustid.org" in raw, "the request should be cached, so the check is meaningful"
+    for secret in (b"APPLICATIONKEY11", b"USERKEY22"):
+        assert secret not in raw, f"{secret!r} reached catalog.db"
+
+
+def test_acoustid_code_21_warns_once_and_does_not_stop_the_run(
+    tree: Path, conn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """user_key_required is mandatory from 2027-01-01: a warning today, never a fatal stop."""
+    connection, _ = conn
+    scan.scan(connection, tree, jobs=2)
+    calls = {"n": 0}
+
+    def refuse(*_args: Any, **_kwargs: Any):
+        calls["n"] += 1
+        raise acoustid.LookupRefused("user_key_required", code=21)
+
+    monkeypatch.setattr(acoustid, "keys", lambda: ("app-key", None))
+    monkeypatch.setattr(acoustid, "lookup", refuse)
+
+    report = identify.identify(connection, http=FAKE, use_acoustid=True, use_musicbrainz=False)
+    # Warned once, then the run carries on without fingerprint lookups.
+    assert report.acoustid_user_required == 1
+    assert report.no_acoustid_user is True
+    assert calls["n"] == 1
+    assert report.unidentified == 5
+
+
+def _itunes_hit(artist: str, track: str, *, track_id: int = 1, album: str = "Album") -> dict[str, Any]:
+    return {
+        "trackId": track_id,
+        "artistName": artist,
+        "trackName": track,
+        "collectionName": album,
+        "previewUrl": f"https://audio.example/{track_id}.m4a",
+        "trackTimeMillis": 30000,
+        "primaryGenreName": "Pop",
+    }
+
+
+def test_itunes_accepts_an_exact_match() -> None:
+    decision = itunes.decide("Walter Wanderley", "Baia", [_itunes_hit("Walter Wanderley", "Baia")])
+    assert decision.accepted
+    assert decision.chosen is not None and decision.chosen.preview_url.endswith("1.m4a")
+
+
+def test_itunes_will_not_take_a_superset_title() -> None:
+    """``Django`` must not match ``Django's Tiger``. Containment scored this 0.97 once."""
+    decision = itunes.decide(
+        "Django Reinhardt", "DJango", [_itunes_hit("Django Reinhardt", "Django's Tiger")]
+    )
+    assert decision.state == "ambiguous"
+    assert "0.7" in decision.reason or "0.6" in decision.reason
+
+
+def test_itunes_names_a_cover_instead_of_taking_it() -> None:
+    decision = itunes.decide(
+        "Black Sabbath", "Paranoid", [_itunes_hit("Vitamin String Quartet", "Paranoid")]
+    )
+    assert decision.state == "ambiguous"
+    assert "cover" in decision.reason
+
+
+def test_itunes_treats_two_listings_of_one_recording_as_one() -> None:
+    decision = itunes.decide(
+        "Air",
+        "Ce Matin La",
+        [
+            _itunes_hit("Air", "Ce Matin-Là", track_id=1, album="Moon Safari"),
+            _itunes_hit("Air", "Ce matin-là", track_id=2, album="Music for Films"),
+        ],
+    )
+    assert decision.accepted
+
+
+def test_itunes_prefers_the_plain_title_over_the_decorated_one() -> None:
+    decision = itunes.decide(
+        "Air",
+        "Ce Matin La",
+        [
+            _itunes_hit("Air", 'Ce matin-là (From "L\'uomo in più") [Demo 2]', track_id=9),
+            _itunes_hit("Air", "Ce Matin-Là", track_id=1, album="Moon Safari"),
+        ],
+    )
+    assert decision.accepted
+    assert decision.chosen is not None and decision.chosen.track_id == 1
+
+
+def test_itunes_treats_a_spacing_variant_as_the_same_artist() -> None:
+    """Measured on the real list: 'Long Beach Dub All Stars' vs 'Long Beach Dub Allstars'."""
+    decision = itunes.decide(
+        "Long Beach Dub All Stars", "Sunny Hours", [_itunes_hit("Long Beach Dub Allstars", "Sunny Hours")]
+    )
+    assert decision.accepted
+
+
+def test_itunes_treats_a_doubled_act_name_as_one_recording() -> None:
+    """A scrobble artefact produced 'Joe Strummer & Joe Strummer & The Mescaleros'."""
+    decision = itunes.decide(
+        "Joe Strummer",
+        "Redemption Song",
+        [
+            _itunes_hit("Joe Strummer & The Mescaleros", "Redemption Song", track_id=1),
+            _itunes_hit("Joe Strummer & Joe Strummer & The Mescaleros", "Redemption Song", track_id=2),
+        ],
+    )
+    assert decision.accepted
+
+
+def test_itunes_says_when_results_carried_no_preview() -> None:
+    hit = _itunes_hit("Air", "Ce Matin La")
+    hit.pop("previewUrl")
+    decision = itunes.decide("Air", "Ce Matin La", [hit])
+    assert decision.state == "no_preview"
+
+
+def _fake_itunes(connection, payloads: dict[str, list[dict[str, Any]]], audio: bytes = b"ID3-audio"):
+    def opener(url: str, timeout: float) -> tuple[int, bytes]:
+        if "itunes.apple.com/search" in url:
+            body = {"resultCount": 0, "results": []}
+            for needle, rows in payloads.items():
+                if needle in url:
+                    body = {"resultCount": len(rows), "results": rows}
+                    break
+            return 200, json.dumps(body).encode()
+        return 200, audio
+
+    return net.PoliteHTTP(connection, opener=opener, sleep=lambda _s: None)
+
+
+def _entry(artist: str, track: str, plays: int = 10, loved: bool = False) -> acquire.Entry:
+    return acquire.Entry(
+        artist=artist, track=track, plays=plays, dated_plays=plays, undated_plays=0,
+        loved=loved, first_uts=1_200_000_000, last_uts=1_200_000_000,
+    )
+
+
+def test_fetch_writes_audio_and_a_sidecar_that_names_the_row(conn) -> None:
+    connection, lib = conn
+    http = _fake_itunes(connection, {"walter": [_itunes_hit("Walter Wanderley", "Baia", track_id=7)]})
+    report = libfetch.fetch([_entry("Walter Wanderley", "Baia", plays=89, loved=True)], lib, http)
+
+    assert (report.fetched, report.ambiguous, report.not_found) == (1, 0, 0)
+    audio = list(libfetch.previews_dir(lib).glob("*.m4a"))
+    assert len(audio) == 1
+    assert audio[0].stat().st_mode & 0o777 == 0o600
+    assert audio[0].read_bytes() == b"ID3-audio"
+
+    sidecar = json.loads(audio[0].with_suffix(".json").read_text())
+    assert sidecar["state"] == "accepted"
+    assert sidecar["source"] == "itunes-preview"      # a preview, not a claim about the track
+    assert sidecar["acquisition"] == {
+        "rank": 1, "artist": "Walter Wanderley", "track": "Baia", "plays": 89, "loved": True,
+    }
+    assert sidecar["match"]["itunes_track_id"] == 7
+    assert sidecar["file"]["sha256"]
+
+
+def test_fetch_is_resumable_and_never_writes_the_same_preview_twice(conn) -> None:
+    connection, lib = conn
+    payloads = {"walter": [_itunes_hit("Walter Wanderley", "Baia", track_id=7)]}
+    entries = [_entry("Walter Wanderley", "Baia")]
+
+    first = libfetch.fetch(entries, lib, _fake_itunes(connection, payloads))
+    assert first.fetched == 1
+    second = libfetch.fetch(entries, lib, _fake_itunes(connection, payloads))
+    assert (second.fetched, second.already) == (0, 1)
+
+    # A second row that resolves to the same preview is recorded, not downloaded again.
+    twin = _fake_itunes(connection, {"baia": [_itunes_hit("Walter Wanderley", "Baia", track_id=7)]})
+    report = libfetch.fetch([_entry("Walter Wanderley", "Baia (Remaster)")], lib, twin)
+    assert report.duplicates == 1
+    assert len(list(libfetch.previews_dir(lib).glob("*.m4a"))) == 1
+
+
+def test_fetch_dry_run_writes_nothing(conn) -> None:
+    connection, lib = conn
+    http = _fake_itunes(connection, {"walter": [_itunes_hit("Walter Wanderley", "Baia", track_id=7)]})
+    report = libfetch.fetch([_entry("Walter Wanderley", "Baia")], lib, http, dry_run=True)
+    assert report.fetched == 1
+    assert not libfetch.previews_dir(lib).exists()
+
+
+def test_fetch_names_an_ambiguous_row_and_leaves_it_without_audio(conn) -> None:
+    connection, lib = conn
+    http = _fake_itunes(connection, {"paranoid": [_itunes_hit("Vitamin String Quartet", "Paranoid")]})
+    report = libfetch.fetch([_entry("Black Sabbath", "Paranoid")], lib, http)
+
+    assert (report.fetched, report.ambiguous) == (0, 1)
+    assert report.ambiguous_rows[0]["artist"] == "Black Sabbath"
+    assert "cover" in report.ambiguous_rows[0]["reason"]
+    assert list(libfetch.previews_dir(lib).glob("*.m4a")) == []
+    sidecar = next(libfetch.previews_dir(lib).glob("*.json"))
+    assert json.loads(sidecar.read_text())["state"] == "ambiguous"
+
+
+def test_cli_credentials_set_reads_stdin_and_never_echoes_the_key(
+    monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    import io
+    import sys as _sys
+
+    monkeypatch.setattr(_sys, "stdin", io.StringIO("SECRETUSERKEY\n"))
+    code = main(["library", "credentials", "set", "acoustid", "user"])
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "SECRETUSERKEY" not in out
+    assert credentials.load("acoustid")["user"] == "SECRETUSERKEY"
+    assert credentials.path("acoustid").stat().st_mode & 0o777 == 0o600
+
+
+def test_fetch_stops_before_a_download_when_disk_is_low(conn) -> None:
+    """Disk is the binding limit: stop before the write, never during it."""
+    connection, lib = conn
+    http = _fake_itunes(connection, {"walter": [_itunes_hit("Walter Wanderley", "Baia", track_id=7)]})
+    report = libfetch.fetch(
+        [_entry("Walter Wanderley", "Baia")], lib, http,
+        min_free_bytes=3 * 1024**3,
+        free_bytes=lambda: 1 * 1024**3,
+    )
+    assert report.stopped_for_disk is True
+    assert report.fetched == 0
+    assert report.remaining == 1
+    directory = libfetch.previews_dir(lib)
+    assert list(directory.glob("*.m4a")) == []
+    assert list(directory.glob("*.part")) == []          # nothing half-written
+
+
+def test_a_disk_stop_is_a_pause_not_a_restart(conn) -> None:
+    connection, lib = conn
+    payloads = {"walter": [_itunes_hit("Walter Wanderley", "Baia", track_id=7)]}
+    entries = [_entry("Walter Wanderley", "Baia")]
+
+    first = libfetch.fetch(entries, lib, _fake_itunes(connection, payloads),
+                           min_free_bytes=3 * 1024**3, free_bytes=lambda: 1024**3)
+    assert first.fetched == 0
+
+    second = libfetch.fetch(entries, lib, _fake_itunes(connection, payloads),
+                            min_free_bytes=3 * 1024**3, free_bytes=lambda: 50 * 1024**3)
+    assert (second.fetched, second.stopped_for_disk) == (1, False)
+
+
+def test_a_pruned_preview_keeps_its_row_its_features_and_its_place_in_the_list(conn) -> None:
+    """Previews are disposable; the catalog row, the features and the list are the artifact."""
+    connection, lib = conn
+    http = _fake_itunes(connection, {"walter": [_itunes_hit("Walter Wanderley", "Baia", track_id=7)]})
+    libfetch.fetch([_entry("Walter Wanderley", "Baia", plays=89)], lib, http)
+    audio = next(libfetch.previews_dir(lib).glob("*.m4a"))
+    sidecar = audio.with_suffix(".json")
+
+    scan.scan(connection, libfetch.previews_dir(lib), jobs=1)
+    row = catalog.file_by_path(connection, audio)
+    assert row is not None
+    catalog.set_analysis(
+        connection, str(row["file_id"]),
+        {"bpm": 123.4, "camelot": "8A", "analyzed_at": "2026-12-08T00:00:00+00:00"},
+    )
+    # The fake audio carries no tags, so give the catalog the claims a real preview would have.
+    for field, value in (("artist", "Walter Wanderley"), ("title", "Baia")):
+        catalog.add_claim(connection, file_id=str(row["file_id"]), field=field, value=value,
+                          source="tag", confidence=1.0, fetched_at="2026-12-08T00:00:00+00:00")
+    connection.commit()
+    owned_before = acquire.owned_pairs(connection)
+    assert ("Walter Wanderley", "Baia") in owned_before, "the pair is known to the catalog"
+
+    pruned = libfetch.prune_previews(lib)
+    assert pruned.files == 1
+    assert pruned.bytes > 0
+    assert not audio.exists()
+    assert sidecar.exists(), "the provenance outlives the audio"
+
+    assert catalog.file_by_path(connection, audio) is not None, "the catalog row stays"
+    stored = connection.execute(
+        "SELECT bpm, camelot FROM analysis WHERE file_id = ?", (str(row["file_id"]),)
+    ).fetchone()
+    assert (stored["bpm"], stored["camelot"]) == (123.4, "8A"), "the features stay"
+    assert acquire.owned_pairs(connection) == owned_before, "the list is unchanged"
+
+
+def test_prune_leaves_audio_it_cannot_account_for(conn) -> None:
+    """A prune must never delete a file it cannot explain."""
+    connection, lib = conn
+    directory = libfetch.previews_dir(lib)
+    directory.mkdir(parents=True, exist_ok=True)
+    stray = directory / "no-sidecar.m4a"
+    stray.write_bytes(b"x")
+
+    pruned = libfetch.prune_previews(lib)
+    assert stray.exists()
+    assert pruned.unaccounted == ["no-sidecar.m4a"]
+
+
+def test_fetch_refetches_a_pruned_preview_instead_of_claiming_it(conn) -> None:
+    connection, lib = conn
+    payloads = {"walter": [_itunes_hit("Walter Wanderley", "Baia", track_id=7)]}
+    entries = [_entry("Walter Wanderley", "Baia")]
+    libfetch.fetch(entries, lib, _fake_itunes(connection, payloads))
+    libfetch.prune_previews(lib)
+
+    again = libfetch.fetch(entries, lib, _fake_itunes(connection, payloads))
+    assert (again.fetched, again.refetched, again.already) == (1, 1, 0)
+    assert len(list(libfetch.previews_dir(lib).glob("*.m4a"))) == 1
+
+
+def test_a_missing_preview_is_recorded_once_and_not_re_asked(conn) -> None:
+    """A delisted track is a durable fact about the collection, not an error to retry forever."""
+    connection, lib = conn
+    entries = [_entry("Nobody At All", "Nothing Here")]
+    first = libfetch.fetch(entries, lib, _fake_itunes(connection, {}), conn=connection)
+    assert (first.not_found, first.known) == (1, 0)
+
+    second = libfetch.fetch(entries, lib, _fake_itunes(connection, {}), conn=connection)
+    assert (second.not_found, second.known) == (0, 1), "the fact is remembered"
+
+    third = libfetch.fetch(entries, lib, _fake_itunes(connection, {}), conn=connection,
+                           retry_known=True)
+    assert third.not_found == 1, "--retry-known is the deliberate way to ask again"
+
+    stored = catalog.fetch_outcomes(connection)[("Nobody At All", "Nothing Here")]
+    assert stored["state"] == "not_found"
+    assert stored["attempts"] == 2
+
+
+def test_fetch_works_through_the_queue_in_the_order_it_is_given(conn) -> None:
+    """Rank order is the acquisition list's job; fetch must never re-sort into alphabetical."""
+    connection, lib = conn
+    payloads = {
+        "zzz": [_itunes_hit("Zzz Late", "Last Alphabetically", track_id=1)],
+        "aaa": [_itunes_hit("Aaa Early", "First Alphabetically", track_id=2)],
+    }
+    entries = [
+        _entry("Zzz Late", "Last Alphabetically", plays=500),
+        _entry("Aaa Early", "First Alphabetically", plays=1),
+    ]
+    report = libfetch.fetch(entries, lib, _fake_itunes(connection, payloads), conn=connection)
+    assert [row["artist"] for row in report.fetched_rows] == ["Zzz Late", "Aaa Early"]

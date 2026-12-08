@@ -3,10 +3,12 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 from pathlib import Path
 import sqlite3
 import sys
 import traceback
+from datetime import datetime, timezone
 from typing import Any, NoReturn
 
 import djset
@@ -343,7 +345,19 @@ def _build_parser() -> _DjsetArgumentParser:
     )
     _lib_common(lib_identify)
     lib_identify.add_argument("--limit", type=int, default=None, metavar="N")
-    lib_identify.add_argument("--recheck", action="store_true", help="Re-resolve files already decided")
+    lib_identify.add_argument(
+        "--recheck", action="store_true",
+        help="Revisit files left unidentified or ambiguous (cheap; skips resolved files)",
+    )
+    lib_identify.add_argument(
+        "--recheck-all", action="store_true",
+        help="Re-resolve every file, including ones already resolved",
+    )
+    lib_identify.add_argument(
+        "--fingerprint", choices=["when-needed", "always", "never"], default="when-needed",
+        help="when-needed (default): files whose tags name artist and title need no lookup; "
+        "always: fingerprint every file; never: text search only",
+    )
     lib_identify.add_argument("--offline", action="store_true", help="Fingerprint only; no network")
     lib_identify.add_argument("--no-acoustid", action="store_true")
     lib_identify.add_argument("--no-musicbrainz", action="store_true")
@@ -380,6 +394,58 @@ def _build_parser() -> _DjsetArgumentParser:
         help="Last.fm store (default: $DJSET_LASTFM_DIR or ~/.local/share/djset/lastfm)",
     )
     lib_acquire.set_defaults(command_name="library acquire")
+
+    lib_fetch = library_sub.add_parser(
+        "fetch", parents=[common],
+        help="Turn the acquisition list into preview audio (iTunes Search, keyless)",
+    )
+    _lib_common(lib_fetch)
+    lib_fetch.add_argument(
+        "--top", type=int, default=200, metavar="N",
+        help="Rows to work through from the top of the list (default 200)",
+    )
+    lib_fetch.add_argument(
+        "--dry-run", action="store_true",
+        help="Search and decide, but write no audio and no sidecars",
+    )
+    lib_fetch.add_argument(
+        "--track", action="append", default=[], metavar="'ARTIST - TRACK'",
+        help="Fetch exactly this track (repeatable). The on-demand path: the arranger asks for "
+        "the two tracks a pairing needs, not for row 1,700 of a list.",
+    )
+    lib_fetch.add_argument(
+        "--from-file", default=None, metavar="PATH",
+        help="Read 'ARTIST - TRACK' lines (tab or ' - ' separated) and fetch exactly those",
+    )
+    lib_fetch.add_argument(
+        "--retry-known", action="store_true",
+        help="Ask again about rows already recorded as absent or ambiguous",
+    )
+    lib_fetch.add_argument(
+        "--min-free-gb", type=float, default=3.5, metavar="GB",
+        help="Stop before a download when free space is below this floor (default 3.0)",
+    )
+    lib_fetch.add_argument(
+        "--prune-previews", action="store_true",
+        help="Delete preview audio and keep every sidecar, catalog row and feature "
+        "(with --dry-run: report what would go)",
+    )
+    lib_fetch.add_argument(
+        "--lastfm-dir", default=None, metavar="DIR",
+        help="Last.fm store (default: $DJSET_LASTFM_DIR or ~/.local/share/djset/lastfm)",
+    )
+    lib_fetch.set_defaults(command_name="library fetch")
+
+    lib_creds = library_sub.add_parser(
+        "credentials", parents=[common], help="Show or set a key stored at 0600 on this machine"
+    )
+    lib_creds.add_argument("action", choices=["show", "set"])
+    lib_creds.add_argument("service", nargs="?", default="acoustid")
+    lib_creds.add_argument("field", nargs="?", default=None,
+                           help="application | user (for `set`)")
+    lib_creds.add_argument("--value", default=None,
+                           help="Avoid: prefer stdin, which keeps the key out of shell history")
+    lib_creds.set_defaults(command_name="library credentials")
 
     lib_analyze = library_sub.add_parser(
         "analyze", parents=[common], help="BPM, key, loudness, DR, onset profile, from local audio"
@@ -1460,6 +1526,8 @@ def _cmd_library_identify(args: argparse.Namespace):
             http=http,
             limit=args.limit,
             recheck=bool(args.recheck),
+            recheck_all=bool(args.recheck_all),
+            fingerprint=str(args.fingerprint),
             use_acoustid=not args.no_acoustid,
             use_musicbrainz=not args.no_musicbrainz,
         )
@@ -1473,10 +1541,32 @@ def _cmd_library_identify(args: argparse.Namespace):
         + (" (fpcalc not installed)" if report.no_fingerprint_tool else ""),
         f"  requests      {report.requests} (+{report.cache_hits} from cache)",
     ]
+    if report.tags_resolved:
+        human.append(
+            f"  tags         {report.tags_resolved:,} resolved from the file's own tags, no request"
+        )
+    if report.acoustid_miss:
+        human.append(
+            f"  no match     {report.acoustid_miss:,} fingerprinted with no AcoustID match "
+            "(a fact about the index, not a verdict on the file — `--recheck` revisits these)"
+        )
     if report.no_acoustid_key:
         human.append(
-            "  NOTE: no DJSET_ACOUSTID_KEY, so fingerprints were stored but not looked up. "
-            "A free AcoustID key turns 1,500 text guesses into exact matches."
+            "  NOTE: no application key (DJSET_ACOUSTID_KEY), so fingerprints were stored but "
+            "not looked up. Register an application at acoustid.org/new-application — a user key "
+            "in client= is rejected, which is what error 4 meant."
+        )
+    if report.no_acoustid_user:
+        human.append(
+            "  NOTE: no user key (DJSET_ACOUSTID_USER). Lookups work today; AcoustID requires "
+            "the user parameter on lookups from 2027-01-01, so this run has a date on it. "
+            "Store it with: djset library credentials set acoustid user"
+        )
+    if report.acoustid_user_required:
+        human.append(
+            f"  NOTE: AcoustID refused {report.acoustid_user_required} lookup(s) with code 21 "
+            "(user_key_required). Fingerprint matching was skipped; tags and MusicBrainz carried "
+            "the run. Set the user key and re-run with --recheck."
         )
     for item in report.quarantine[:10]:
         human.append(f"  ? {Path(item['path']).name}: {item['reason']}")
@@ -1759,6 +1849,188 @@ def _cmd_library_acquire(args: argparse.Namespace):
     return 0, _SCHEMA_VERSION, data, [], [], human
 
 
+def _named_entry(spec: str) -> Any:
+    """'Artist - Track' (or tab-separated) -> an acquisition entry with no play history."""
+    from djset.library import acquire as libacquire
+
+    text = spec.strip()
+    if "\t" in text:
+        artist, track = text.split("\t", 1)
+    elif " - " in text:
+        artist, track = text.split(" - ", 1)
+    else:
+        raise UsageError(f"expected 'ARTIST - TRACK', got {spec!r}")
+    artist, track = artist.strip(), track.strip()
+    if not artist or not track:
+        raise UsageError(f"expected 'ARTIST - TRACK', got {spec!r}")
+    return libacquire.Entry(
+        artist=artist, track=track, plays=0, dated_plays=0, undated_plays=0,
+        loved=False, first_uts=None, last_uts=None, in_library=False,
+    )
+
+
+def _cmd_library_fetch(args: argparse.Namespace):
+    """Turn the acquisition list into preview audio, and report honestly on what it could not."""
+    from djset.lastfm import store as lastfm_store
+    from djset.lastfm.records import Scrobble
+    from djset.library import acquire as libacquire
+    from djset.library import catalog, fetch as libfetch
+    from djset.library.net import PoliteHTTP
+
+    lib = _library_paths(args)
+
+    if args.prune_previews:
+        pruned = libfetch.prune_previews(lib, dry_run=bool(args.dry_run))
+        data = pruned.as_dict()
+        human = [
+            f"prune: {pruned.files:,} preview file(s), {pruned.bytes / 1e6:.1f} MB "
+            + ("(dry run — nothing deleted)" if pruned.dry_run else "deleted")
+            + f", {pruned.sidecars:,} sidecar(s) kept",
+            f"  dir          {pruned.directory}",
+            "  kept: every sidecar, every catalog row, every feature, the acquisition list",
+        ]
+        if pruned.unaccounted:
+            human.append(f"  unaccounted  {len(pruned.unaccounted):,} audio file(s) with no sidecar "
+                         "— left alone (see --json)")
+        return 0, _SCHEMA_VERSION, data, [], [], human
+
+    lastfm_dir = Path(args.lastfm_dir).expanduser() if args.lastfm_dir else None
+    scrobbles = lastfm_store.read_scrobbles(lastfm_dir)
+    loved_doc = lastfm_store.read_loved(lastfm_dir)
+    loved = [Scrobble.from_json(raw) for raw in loved_doc.get("tracks") or []]
+
+    conn = catalog.open_catalog(lib)
+    try:
+        owned = libacquire.owned_pairs(conn)
+        named = [_named_entry(spec) for spec in args.track or []]
+        if args.from_file:
+            named.extend(
+                _named_entry(line)
+                for line in Path(args.from_file).expanduser().read_text(encoding="utf-8").splitlines()
+                if line.strip() and not line.lstrip().startswith("#")
+            )
+        entries = named or [
+            entry
+            for entry in libacquire.build(scrobbles, loved, owned=owned)
+            if not entry.in_library
+        ]
+        http = PoliteHTTP(conn)
+        report = libfetch.fetch(
+            entries, lib, http,
+            top=len(named) if named else args.top,
+            dry_run=bool(args.dry_run),
+            min_free_bytes=int(args.min_free_gb * 1024**3),
+            retry_known=bool(args.retry_known),
+            conn=conn,
+        )
+    finally:
+        conn.close()
+
+    data = report.as_dict()
+    # A run that leaves no trace on disk is indistinguishable from a crash, which is exactly the
+    # question this file answers. Every run writes its report, stop reason included.
+    logs = lib.home / "logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    log_path = logs / f"fetch-{stamp}.json"
+    log_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    os.chmod(log_path, 0o600)
+    data["log"] = str(log_path)
+
+    human = [
+        f"fetch: {report.considered:,} row(s) considered"
+        + (", dry run — nothing written" if report.dry_run else ""),
+        f"  fetched      {report.fetched:,}" + (f"   {report.bytes_written / 1e6:.1f} MB"
+                                                if report.bytes_written else ""),
+        f"  ambiguous    {report.ambiguous:,}",
+        f"  no preview   {report.no_preview:,}",
+        f"  not found    {report.not_found:,}",
+        f"  duplicate    {report.duplicates:,}",
+        f"  already had  {report.already:,}",
+        f"  dir          {report.directory}",
+    ]
+    if report.refetched:
+        human.append(
+            f"  refetched    {report.refetched:,} (sidecar existed, the audio had been pruned)"
+        )
+    if report.stopped_for_disk:
+        human.append(
+            f"  STOPPED      {report.free_bytes / 1024**3:.1f} GiB free, under the "
+            f"{args.min_free_gb:.1f} GiB floor — {report.remaining:,} row(s) not attempted, "
+            "nothing half-written. Re-run when space frees; it resumes here."
+        )
+    if report.known:
+        human.append(
+            f"  known miss   {report.known:,} (already asked, still absent — `--retry-known` "
+            "asks again)"
+        )
+    human.append(f"  free         {report.free_bytes / 1024**3:.1f} GiB after the run")
+    human.append(f"  log          {log_path}")
+    if report.ambiguous_rows:
+        human.append("  ambiguous — named, not guessed:")
+        for row in report.ambiguous_rows[:25]:
+            human.append(f"    - {row['artist']} — {row['track']}: {row['reason']}")
+        if len(report.ambiguous_rows) > 25:
+            human.append(f"    … and {len(report.ambiguous_rows) - 25:,} more (see --json)")
+    return 0, _SCHEMA_VERSION, data, [], [], human
+
+
+def _cmd_library_credentials(args: argparse.Namespace):
+    """Show, or set, a key that lives at 0600 on this machine and nowhere else."""
+    from djset.library import credentials
+
+    service = args.service
+    field = args.field
+    if args.action == "show":
+        application, user = credentials.acoustid_keys()
+        stored = credentials.load(service)
+        file = credentials.path(service)
+        human = [
+            f"credentials: {file}"
+            + (f"  (mode {oct(file.stat().st_mode & 0o777)} — should be 0o600)"
+               if file.exists() else "  (not created yet)"),
+            f"  application  {'set' if application else 'MISSING'}  "
+            f"{credentials.redact(application)}",
+            f"  user         {'set' if user else 'MISSING'}  {credentials.redact(user)}",
+            f"  on disk      {sorted(stored) or '(nothing)'}",
+        ]
+        if credentials.insecure(service):
+            human.append("  WARNING: this file is readable by other users — chmod 600 it")
+        data = {
+            "path": str(file),
+            "application": "set" if application else None,
+            "user": "set" if user else None,
+            "stored_fields": sorted(stored),
+            "insecure": credentials.insecure(service),
+        }
+        return 0, _SCHEMA_VERSION, data, [], [], human
+
+    if not field:
+        raise UsageError("credentials set needs a field, e.g. `credentials set acoustid user`")
+    if field not in ("application", "user"):
+        raise UsageError(f"unknown credential field {field!r} (application or user)")
+    if args.value:
+        value = args.value.strip()
+    else:
+        if sys.stdin.isatty():
+            import getpass
+
+            value = getpass.getpass(f"{service} {field} (input hidden): ").strip()
+        else:
+            value = sys.stdin.readline().strip()
+    if not value:
+        raise UsageError("no value given — pass it on stdin, not on the command line")
+    values = credentials.load(service)
+    values[field] = value
+    written = credentials.save(service, values)
+    human = [
+        f"credentials: wrote {field} for {service} to {written} (mode 0600)",
+        f"  value       {credentials.redact(value)}",
+        "  never stored in the catalog, a cached URL, or the repository",
+    ]
+    return 0, _SCHEMA_VERSION, {"path": str(written), "field": field}, [], [], human
+
+
 def _dispatch(
     args: argparse.Namespace, cfg: Config
 ) -> tuple[int, int, Any, list[dict], list[dict], list[str]]:
@@ -1808,6 +2080,10 @@ def _dispatch(
         return _cmd_library_status(args)
     if cmd == "library acquire":
         return _cmd_library_acquire(args)
+    if cmd == "library fetch":
+        return _cmd_library_fetch(args)
+    if cmd == "library credentials":
+        return _cmd_library_credentials(args)
     if cmd == "lastfm sync":
         return _cmd_lastfm_sync(args, progress=not bool(getattr(args, "json", False)))
     if cmd == "lastfm status":

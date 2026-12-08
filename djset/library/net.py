@@ -52,6 +52,9 @@ RATE_LIMITS: dict[str, float] = {
     "api.deezer.com": 0.30,
     "api.discogs.com": 1.10,
     "ws.audioscrobbler.com": 0.25,
+    # Apple publishes no hard number for the iTunes Search API; ~20 calls a minute is the
+    # accepted ceiling and 3 s stays under it with room for a retry.
+    "itunes.apple.com": 3.0,
     "mainstream.ghan.nl": 0.50,
 }
 
@@ -171,6 +174,18 @@ class PoliteHTTP:
                 body=fetched.body,
             )
         return fetched.json()
+
+    def get_bytes(self, url: str, *, min_interval: float | None = None) -> tuple[int, bytes]:
+        """Fetch binary content — an audio preview — with the same politeness and retries.
+
+        Deliberately **not** cached in ``net_cache``: that column is TEXT, and an MP4 read back
+        through a text column is a corrupt file that looks like a download. The caller writes the
+        bytes to disk, and the file on disk is the cache. The rate limit and the retry policy still
+        apply, because those are about the server, not about us.
+        """
+        host = urllib.parse.urlsplit(url).hostname or ""
+        interval = RATE_LIMITS.get(host, 0.0) if min_interval is None else min_interval
+        return self._request(url, host, interval)
 
     # -- internals ---------------------------------------------------------
     def _from_cache(self, url: str, ttl_days: float) -> Fetched | None:

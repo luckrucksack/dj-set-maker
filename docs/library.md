@@ -212,16 +212,102 @@ equal — a shopping list that reshuffles is a list you cannot work through.
 
 This is the same principle as the A/B ledger: a number with a source, not an adjective.
 
+## Fetching the audio back
+
+`djset library fetch` turns the acquisition list into files. The iTunes Search API is keyless and
+carries a 30-second `previewUrl` on most hits, so it is the one path from a scrobble to something
+audible that needs no credential at all.
+
+```bash
+djset library fetch --top 200            # the first 200 rows that are not already in the library
+djset library fetch --top 200 --dry-run  # search and decide, write nothing
+```
+
+* **A match is judged, not taken.** `itunes.decide()` scores the artist and the title separately
+  (symmetric Dice over folded tokens, bracketed packaging stripped first) and accepts only when
+  both clear their floor *and* the combination clears a higher one. A title-only match is a
+  probable cover and is refused: a wrong cover inside the library is worse than a gap in it.
+  Ambiguous rows are **named in the report**, with the reason, and left without audio.
+* **Containment was tried and removed.** Allowing a short query to match a longer candidate title
+  scored `Django` against `Django's Tiger` at 0.97 — that is how a wrong song gets into a library.
+  Dice punishes the extra words, and the extra words are the evidence that it is a different track.
+* **Provenance survives the file.** Each preview gets a sidecar with the acquisition row (rank,
+  artist, track, plays, loved), the iTunes ids, the scores, and the runners-up. The sidecar says
+  `source: itunes-preview` and a duration; it does not claim the file is the track.
+* **Resumable and polite.** Searches go through `net_cache` and the per-host rate limit; a row
+  whose sidecar already says `accepted` is not fetched again, and one preview URL is never written
+  twice — the second row that resolves to it is recorded as `duplicate` against the first.
+* **Nothing about length is a law.** The sidecar records `duration_s`; no schema, column or check
+  assumes 30 seconds. The constraint belongs to the sources, not to the tool.
+
+## Where identification actually belongs (measured, 2026-12-08)
+
+AcoustID was fingerprinted against 8 real 30-second previews and matched **1**. Not a key problem,
+not a code problem: the index does not cover short, faded previews well. The consequence is
+structural, not temporary — 30 seconds is a ceiling on the sources (that is what the free tier
+gives), so the preview is the permanent unit of this library, and the fingerprint is the wrong
+primary path for it.
+
+`djset library identify` therefore defaults to `--fingerprint when-needed`: a file whose own tags
+name both artist and title is resolved from those tags, with **no request at all**, and labelled
+`method=tags` so a later pass can supersede it. The fingerprint is spent on what it is good at —
+the strays, the mixtapes, the `Unknown Artist` folders — which is where nothing else can answer.
+
+A miss is also a different fact from a blank, and the catalog keeps them apart:
+
+| state | method | means |
+|---|---|---|
+| `unidentified` | `acoustid` | a print was taken, sent, and AcoustID had nothing — a fact about the index |
+| `unidentified` | `none` | nothing was ever asked: no tags, no network, no title |
+| `quarantined` | `musicbrainz-text` | results came back and none passed the score and duration gate |
+
+`--recheck` revisits only the first two kinds (and anything still undecided), for one request each
+and no re-fingerprinting; `--recheck-all` re-resolves everything including files already resolved.
+
+## The fade, measured
+
+Apple previews were assumed to fade out over their last few seconds, which would have made the
+honest usable length ~27 s and the tail of a clip poison for a loop. Measured on 144 fetched
+previews (22.05 kHz mono, 50 ms RMS frames, onset = last moment within 1 dB of the clip's own body
+level):
+
+| | value |
+|---|---|
+| fade onset | median 29.89 s, min 28.61 s |
+| fade length | median 0.07 s, p95 0.36 s, max 1.36 s |
+| deeper than 0.5 s | 4 of 144 |
+| longer than 2 s | 0 of 144 |
+| full level until 28.5 s | 144 of 144 |
+
+So the fade is **late and short** — a cut with a short ramp, not a musical fade-out — and the
+usable length is ~29 s rather than 27 s. What is still true is that the final stretch is not loop
+material: the cut is an artefact that would repeat every cycle. `loops.grid.TAIL_GUARD_S` (1.5 s, a
+dial) keeps every enumerated window out of it before scoring. The guard is not a penalty term: a
+defect that can be excluded geometrically does not need to be argued about in a score.
+
+The size of that guard was measured rather than picked. Beat-tracking 170 fetched previews and
+enumerating the same bar-aligned windows the finder uses:
+
+| guard | files with a window ending past the fade | windows crossing |
+|---|---|---|
+| none | 6 of 170 | 24 of 7,882 |
+| 1.0 s | 1 of 170 | 4 of 7,597 |
+| 1.5 s | **0 of 170** | **0 of 7,357** |
+
+So the defect was real (a loop across the cut, in 3.5% of previews) and the 1.5 s guard removes it
+for 6.7% fewer candidate windows.
+
 ## What is deliberately not done
 
 * **Embeddings.** `danceability`, `voice`, `genre_top`, `mood` are NULL. The columns exist so a
   backend can fill them without a migration. NULL is the honest value; a heuristic dressed as a
   measurement is not.
-* **Live network verification, partial.** AcoustID is the one source touched for real: `fpcalc` →
-  `api.acoustid.org` over the wire. The endpoint answers (a request with no `client` returns error
-  code 2, "missing required parameter"), and the key supplied on 2026-12-08 was **rejected** with
-  code 4, "invalid API key" — by the client and by `curl`, so it is the key and not the code.
-  MusicBrainz, Discogs and Deezer are still proven only against fakes.
+* **Live network verification, partial.** AcoustID and the iTunes Search API are touched for real.
+  AcoustID answers `status: ok` with the registered application key (`client=`) plus the user key
+  (`user=`); the first key supplied on 2026-12-08 was a *user* key and was rejected with code 4,
+  which is what a user key in `client=` looks like. `djset library fetch` has downloaded real
+  previews from iTunes, so that path is proven end to end. MusicBrainz, Discogs and Deezer are
+  still proven only against fakes.
 * **A credential is never written to the catalog.** `net_cache.url` is the full request URL, and an
   AcoustID key travels in the query string; `net.cache_key()` strips `client`, `user`, `token` and
   friends before anything is stored, so a copy of `catalog.db` carries no key. A *rejected* key

@@ -29,6 +29,7 @@ from djset.loops.grid import (
     OFF_BEAT_TOLERANCE_BEATS,
     Grid,
     GridError,
+    TAIL_GUARD_S,
     enumerate_windows,
     grid_from_attribute,
 )
@@ -317,6 +318,21 @@ def test_an_off_beat_window_is_gated() -> None:
     assert all(gate(w, m, cfg) == "off-beat" for w, m, _ in items)
 
 
+def test_no_window_ends_inside_the_tail_guard() -> None:
+    """The preview's cut and its short fade live in the last second; no loop may reach them."""
+    y = repeating_track(n_bars=8)
+    g = grid()
+    f = compute_features(y, SR, g)
+
+    guarded = enumerate_windows(g, f.duration_s)
+    assert guarded
+    assert max(w.end_s for w in guarded) <= f.duration_s - TAIL_GUARD_S + 1e-6
+
+    # The guard is doing work rather than describing a clip that was already short.
+    unguarded = enumerate_windows(g, f.duration_s, tail_guard_s=0.0)
+    assert max(w.end_s for w in unguarded) > f.duration_s - TAIL_GUARD_S
+
+
 def test_rank_is_sorted_and_capped() -> None:
     items = _items(repeating_track(n_bars=8), grid())
     cfg = Scoring()
@@ -324,9 +340,11 @@ def test_rank_is_sorted_and_capped() -> None:
     assert 1 <= len(r.accepted) <= 3
     scores = [s.total for _, _, s in r.accepted]
     assert scores == sorted(scores, reverse=True)
-    assert r.n_candidates == len(items)
     # Overlapping candidates are dropped rather than filling the list with near-duplicates.
     assert r.suppressed > 0
+    # Accounting is checked without a cap: `top` stops the pass early by design, so a capped
+    # ranking only ever accounts for the candidates it looked at.
+    assert rank(items, cfg).n_candidates == len(items)
 
 
 def test_rank_is_deterministic() -> None:

@@ -35,7 +35,10 @@ __all__ = [
     "connect",
     "init",
     "open_catalog",
+    "ensure_fetch_table",
+    "fetch_outcomes",
     "path_key",
+    "record_fetch",
     "claim_value",
     "add_claim",
     "best_claims",
@@ -557,3 +560,77 @@ def source_ran(conn: sqlite3.Connection, file_id: str, source: str) -> bool:
         "SELECT 1 FROM source_run WHERE file_id = ? AND source = ?", (file_id, source)
     ).fetchone()
     return row is not None
+
+
+# ---------------------------------------------------------------------------------------------
+# Fetch outcomes: a missing preview is a fact, not an error to retry
+
+
+FETCH_DDL = """
+CREATE TABLE IF NOT EXISTS fetch_attempt (
+  artist        TEXT NOT NULL,
+  track         TEXT NOT NULL,
+  state         TEXT NOT NULL,      -- accepted | ambiguous | not_found | no_preview | duplicate
+  reason        TEXT,
+  preview_url   TEXT,
+  file_name     TEXT,
+  detail        TEXT,               -- JSON: the candidates it was ambiguous between
+  first_seen_at TEXT NOT NULL,
+  last_seen_at  TEXT NOT NULL,
+  attempts      INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (artist, track)
+);
+"""
+
+
+def ensure_fetch_table(conn: sqlite3.Connection) -> None:
+    """Additive, so an existing catalog gains it without a SCHEMA_VERSION bump and a re-scan."""
+    conn.executescript(FETCH_DDL)
+    conn.commit()
+
+
+def fetch_outcomes(conn: sqlite3.Connection) -> dict[tuple[str, str], dict[str, Any]]:
+    ensure_fetch_table(conn)
+    rows = conn.execute(
+        "SELECT artist, track, state, reason, preview_url, file_name, detail, attempts,"
+        " last_seen_at FROM fetch_attempt"
+    ).fetchall()
+    return {
+        (str(row["artist"]), str(row["track"])): {
+            "state": row["state"],
+            "reason": row["reason"],
+            "preview_url": row["preview_url"],
+            "file_name": row["file_name"],
+            "detail": json.loads(row["detail"]) if row["detail"] else None,
+            "attempts": row["attempts"],
+            "last_seen_at": row["last_seen_at"],
+        }
+        for row in rows
+    }
+
+
+def record_fetch(
+    conn: sqlite3.Connection,
+    *,
+    artist: str,
+    track: str,
+    state: str,
+    reason: str | None = None,
+    preview_url: str | None = None,
+    file_name: str | None = None,
+    detail: Any = None,
+    at: str,
+) -> None:
+    """One row per acquisition pair: what iTunes said, and why. Idempotent on (artist, track)."""
+    ensure_fetch_table(conn)
+    payload = json.dumps(detail, ensure_ascii=False) if detail is not None else None
+    conn.execute(
+        "INSERT INTO fetch_attempt (artist, track, state, reason, preview_url, file_name, detail,"
+        " first_seen_at, last_seen_at, attempts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)"
+        " ON CONFLICT(artist, track) DO UPDATE SET state=excluded.state,"
+        " reason=excluded.reason, preview_url=excluded.preview_url,"
+        " file_name=excluded.file_name, detail=excluded.detail,"
+        " last_seen_at=excluded.last_seen_at, attempts=fetch_attempt.attempts + 1",
+        (artist, track, state, reason, preview_url, file_name, payload, at, at),
+    )
+    conn.commit()
