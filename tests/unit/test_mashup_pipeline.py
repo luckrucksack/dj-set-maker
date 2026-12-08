@@ -90,6 +90,22 @@ def test_resolve_preview_names_the_directory_it_searched(tmp_path):
     assert str(tmp_path) in str(exc.value)
 
 
+def test_resolve_preview_refuses_a_feat_credit_but_names_it(tmp_path):
+    """The library stores one track as 'Title (feat. Bill Anderson)'; the clean title must miss.
+
+    It must not silently match -- the credit is part of the library's title and a fuzzy match
+    here is how the wrong voice gets shipped -- but the miss has to be one line from solved, so
+    the error names the near match it refused.
+    """
+    (tmp_path / "Daniel Johnston - Ain't No Woman (feat. Bill Anderson) [a1b2c3d4].m4a").write_bytes(b"x")
+    with pytest.raises(FileNotFoundError) as exc:
+        resolve_preview("Daniel Johnston", "Ain't No Woman", home=tmp_path)
+    assert "feat. Bill Anderson" in str(exc.value)
+    # And with the credit supplied, it resolves.
+    found = resolve_preview("Daniel Johnston", "Ain't No Woman (feat. Bill Anderson)", home=tmp_path)
+    assert found.name.startswith("Daniel Johnston - Ain't No Woman")
+
+
 # --------------------------------------------------------------- the separator gate
 
 def test_separator_missing_fails_loud_with_the_install_lines(tmp_path, monkeypatch):

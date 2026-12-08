@@ -567,21 +567,46 @@ tracks, says something else:
 | Lost in My Infinite Memory | 161.99 BPM, 10.96 ms, trusted | 17.56 BPM, **2046.6 ms**, untrusted |
 | Without You | 139.97 BPM, 8.70 ms, trusted | **cannot fit** — 3 beats detected |
 
+**The same measure across the whole studio catalogue.** All eighteen studio tracks now have a
+separated stem. The band holds time on exactly one album — *Is and Always Was* (Jason Falkner,
+2009), the five above, every one under 11 ms. On the other thirteen, from *Fear Yourself*
+(2003), *Continued Story* and *Lost and Found*, the band does not hold time either, so the
+question of his timing against it does not even arise:
+
+| track | band lattice | his stem |
+| --- | --- | --- |
+| Love Enchanted | 92.68 BPM, 97.1 ms, untrusted | 62.70 BPM, 1038.8 ms, untrusted |
+| Syrup of Tears | 119.75 BPM, 876.5 ms, untrusted | 230.44 BPM, 2666.5 ms, untrusted |
+| Power of Love | 108.18 BPM, 80.5 ms, untrusted | 41.69 BPM, 1378.3 ms, untrusted |
+| Living It for the Moment | 138.40 BPM, 27.1 ms, untrusted | 83.68 BPM, 702.6 ms, untrusted |
+| You Hurt Me | 132.09 BPM, 372.2 ms, untrusted | 79.02 BPM, 1591.0 ms, untrusted |
+| Must | 136.07 BPM, 301.5 ms, untrusted | 133.46 BPM, 728.5 ms, untrusted |
+| Forever Your Love | 145.94 BPM, 954.8 ms, untrusted | 78.17 BPM, 1316.3 ms, untrusted |
+| Ain't No Woman Gonna Make a George Jones Outta Me | 94.67 BPM, 44.0 ms, untrusted | **cannot fit** — 1 beat |
+| Dem Blues | **cannot fit** — 1 beat | 20.34 BPM, 1615.0 ms, untrusted |
+| Etiquette | 198.21 BPM, 59.2 ms, untrusted | 55.17 BPM, 1411.0 ms, untrusted |
+| Wishing You Well | 121.22 BPM, 232.5 ms, untrusted | 74.31 BPM, 775.0 ms, untrusted |
+| Foolin' | 113.16 BPM, 490.2 ms, untrusted | 23.01 BPM, 1350.3 ms, untrusted |
+| History of Our Love | 129.21 BPM, 638.0 ms, untrusted | **cannot fit** — 0 beats |
+
+His separated voice holds a trusted lattice on **none of the eighteen**. The accompaniment holds
+one on five of eighteen, all from the one album with a producer and a click. That is the whole
+of the evidence, and it points one way: where the band is a machine he still is not on it, and
+where the band is a human nobody is.
+
 **The finding, corrected: he has no metronomic grid anywhere in his catalogue.** The
-accompaniment holds time on a studio album; he does not, on any of it. Across the 36-track
-survey exactly five distinct tracks give the band a trusted lattice under 11 ms — those five are
-the five rendered here — and **not one of them** gives his separated voice a trusted lattice:
-the stem fit either fails outright or returns a tempo that is not a tempo. He is the constant;
-the band is the variable. The boombox finding is unmodified by this and was always the same
-finding.
+accompaniment holds time on a studio album; he does not, on any of it. He is the constant; the
+band is the variable. The boombox finding is unmodified by this and was always the same finding.
 
 **What the pipeline does with that.** The excerpt is still cut on the band's lattice — it is the
 only clock in the file, and it is the right thing to cut on — and placed so the band's downbeat
-lands on the bed's downbeat. His voice is rendered at natural speed (ratio 1.0) and nothing
-corrects it. The report keeps the two apart by name: `band_grid_*` is the placement lattice,
-`lead_*` is his own stem, and `drift_ms_at_excerpt_end` is `null` with `drift_measurable: false`
-wherever the stem yields no lattice of its own. Unmeasurable is reported as unmeasurable; the
-band's 9 ms is never printed under his name.
+lands on the bed's downbeat. A recording whose band yields no trusted lattice at all is refused
+at build time (`measure_vocal` raises rather than invent one), which is why the five tracks that
+can be built this way are the five from the one album that grids. His voice is rendered at
+natural speed (ratio 1.0) and nothing corrects it. The report keeps the two apart by name:
+`band_grid_*` is the placement lattice, `lead_*` is his own stem, and `drift_ms_at_excerpt_end`
+is `null` with `drift_measurable: false` wherever the stem yields no lattice of its own.
+Unmeasurable is reported as unmeasurable; the band's 9 ms is never printed under his name.
 
 **Drift, and why the render is not centre-anchored.** A monotonic wander would argue for
 anchoring the excerpt's middle to a downbeat instead of its start, halving the worst-case miss

@@ -127,7 +127,23 @@ def resolve_preview(artist: str, track: str, *, home: str | Path | None = None) 
             if stem.lower() == want:
                 hits.append(p)
     if not hits:
-        raise FileNotFoundError(f"no preview for {artist} - {track} under {root}")
+        # Exact match is the rule -- a near miss is a different recording and picking it would
+        # ship the wrong voice. But a caller who typed the clean title has no way to guess that
+        # the library stores it as "Title (feat. Someone)", so name the near matches it refused.
+        want_key = "".join(ch for ch in want if ch.isalnum())
+        near: list[str] = []
+        if root.is_dir():
+            for p in sorted(root.iterdir()):
+                if p.suffix.lower() not in {".m4a", ".wav", ".mp3", ".flac"}:
+                    continue
+                stem = p.stem
+                if stem.endswith("]") and " [" in stem:
+                    stem = stem[: stem.rindex(" [")]
+                key = "".join(ch for ch in stem.lower() if ch.isalnum())
+                if key != want_key and key.startswith(want_key):
+                    near.append(stem)
+        hint = f"; closest in the directory: {near[:3]}" if near else ""
+        raise FileNotFoundError(f"no preview for {artist} - {track} under {root}{hint}")
     return sorted(hits)[0]
 
 
