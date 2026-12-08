@@ -1,0 +1,689 @@
+"""One command from two tracks to a measured mashup: separate, measure, gate, render.
+
+The renderer in :mod:`djset.mashup.build` needs a *plan*: two layers, each with a beat grid, a
+downbeat and a tempo. Everything that produces that plan from ordinary catalogue files lives
+here, so a pairing is a command and not a hand-built Python object.
+
+Four decisions, each of them a place where the obvious shortcut produces a plausible number
+instead of a true one.
+
+**Pass 1 is a subprocess, never an import.** Vocal separation is the one stage whose weights
+carry a licence the repo cannot inherit (see :data:`MODEL_CLAUSE`). ``AGENTS.md`` bans GPL
+imports outright, and the permissive-weight separator this repo already ships (Demucs, MIT) is
+measurably weaker on this material: on Daniel Johnston's boombox recordings, with exact ground
+truth, mel-band RoFormer recovered his voice at **13.66 / 13.54 dB SDR** where ``htdemucs_ft``
+reached **9.03 / 8.90 dB** — 4.6 dB, in both arms of a cross matrix, so it is not a fixed point
+of either model's own stem. So the better model runs in its own interpreter, as a binary, and
+nothing in this package imports it. The clause is printed by ``djset mashup status`` and
+recorded in every plan.
+
+**The lead's tempo is his, not the bed's.** :func:`measure_vocal` fits a clock to *his* measured
+beats and reports two stability numbers: the residual of that fit, and how far the second half
+of the excerpt's tempo sits from the first. A preview whose tempo wanders cannot be forced onto
+a rigid grid, and the render should say so before it is listened to rather than after.
+
+**Articulation is measured where the law says.** The repo's keeper corpus puts the floor for a
+lead at ``onset_energy`` 0.479 (beat-synchronous onset strength, ``docs/inventive-pairing-math.md``
+2.11). It is a *label*, never a filter: a low-articulation lead is rendered and labelled, and
+the bed is then made to leave room — which is what :attr:`MashupSpec.bed_duck_db` is for.
+
+**Separation quality is reported as what it is.** No SDR exists for a real recording: there is
+no ground truth to compare against, and a "separation score" invented from the two stems would
+be a number with no referent. What is measured here is what can be: how far his voice sits above
+his own backing in the separated pair (mid-band LUFS difference), how much of the vocal stem's
+energy sits outside the band a voice occupies, and the mixture-consistency residual — all
+reference-free, all labelled as such.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import shutil
+import subprocess
+import tempfile
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import soundfile as sf
+
+from djset.core.camelot import compatible_keys, wheel_distance
+from djset.mashup.build import Clock, Layer, MashupSpec, build_mashup, duck_gain, robust_clock
+
+__all__ = [
+    "MODEL_CLAUSE",
+    "MODEL_DEFAULT",
+    "SeparatorUnavailable",
+    "VocalMeasure",
+    "measure_vocal",
+    "render_pairing",
+    "separate_vocal",
+    "separator_status",
+]
+
+#: The checkpoint this pipeline runs. Chosen on measurement, not on reputation: see the module
+#: docstring for the 4.6 dB it beats the MIT-weights alternative by on this material.
+MODEL_DEFAULT = "vocals_mel_band_roformer.ckpt"
+
+#: Where the separator environment and its weights live. Outside the repo on purpose: weights are
+#: never committed (``AGENTS.md``), and an interpreter with torch in it has no business being the
+#: project's own.
+SEPARATOR_HOME = Path.home() / ".local" / "share" / "djset"
+SEPARATOR_BIN = SEPARATOR_HOME / "separator-venv" / "bin" / "audio-separator"
+MODEL_DIR = SEPARATOR_HOME / "separator-models"
+
+#: Printed by ``djset mashup status`` and written into every plan that used the model. The
+#: checkpoint is hosted separately from the MIT code that runs it, so its own terms govern it —
+#: the repo therefore never imports it and never commits it.
+MODEL_CLAUSE = (
+    "mel-band RoFormer weights (vocals_mel_band_roformer.ckpt): the architecture "
+    "(lucidrains/BS-RoFormer) and the runner (nomadkaraoke/python-audio-separator) are MIT, but "
+    "the checkpoint is a separately hosted work whose terms are the author's, not the MIT "
+    "licence's. It is fetched at runtime into ~/.local/share/djset/separator-models, never "
+    "committed, and run as a subprocess so no GPL or restricted code enters this repository."
+)
+
+_LEAD_ARTICULATION_FLOOR = 0.479
+_BED_PULSE_FLOOR = 0.35
+
+
+class SeparatorUnavailable(RuntimeError):
+    """Raised when the separator is not installed, so nothing can silently fall back."""
+
+
+def separator_status() -> dict[str, Any]:
+    """What is installed, and the clause that governs it. Nothing is downloaded here."""
+    model = MODEL_DIR / MODEL_DEFAULT
+    return {
+        "binary": str(SEPARATOR_BIN),
+        "installed": SEPARATOR_BIN.exists(),
+        "model": str(model),
+        "model_present": model.exists(),
+        "model_bytes": model.stat().st_size if model.exists() else 0,
+        "licence": MODEL_CLAUSE,
+    }
+
+
+def resolve_preview(artist: str, track: str, *, home: str | Path | None = None) -> Path:
+    """Find the preview file for ``artist - track`` in the library's preview directory.
+
+    Matching is case-insensitive and ignores the content-hash suffix the fetcher appends, but it
+    will not pick a *different* track: the stem must equal ``artist - track`` exactly (after the
+    suffix is stripped). A miss raises with the directory searched, because "not found" is the
+    one error a caller cannot debug from the message otherwise.
+    """
+    root = Path(home) if home else Path.home() / ".local" / "share" / "djset" / "library" / "previews"
+    want = f"{artist.strip()} - {track.strip()}".lower()
+    hits: list[Path] = []
+    if root.is_dir():
+        for p in root.iterdir():
+            if p.suffix.lower() not in {".m4a", ".wav", ".mp3", ".flac"}:
+                continue
+            stem = p.stem
+            if stem.endswith("]") and " [" in stem:
+                stem = stem[: stem.rindex(" [")]
+            if stem.lower() == want:
+                hits.append(p)
+    if not hits:
+        raise FileNotFoundError(f"no preview for {artist} - {track} under {root}")
+    return sorted(hits)[0]
+
+
+def measure_bed_grid(path: str | Path, *, bpm_hint: float | None = None) -> tuple[list[float], list[float], Clock]:
+    """Beats and downbeats for a bed, measured with the same tracker the leads use.
+
+    The catalogue stores a bed's *tempo* but not its beat times, and the renderer needs times:
+    bar 1 of the bed has to be a real bar. Reading them off the audio here keeps one tracker for
+    both layers instead of trusting a number that cannot say where the beat is.
+    """
+    from beat_this.inference import File2Beats
+
+    from djset.decode import readable_path
+
+    readable, temp = readable_path(str(path), 22050, 1)
+    try:
+        beats_raw, downbeats_raw = File2Beats(checkpoint_path="final0", dbn=False)(str(readable))
+    finally:
+        if temp:
+            Path(temp).unlink(missing_ok=True)
+    beats = [float(b) for b in np.sort(np.asarray(beats_raw, dtype=np.float64).ravel())]
+    downbeats = [float(b) for b in np.sort(np.asarray(downbeats_raw, dtype=np.float64).ravel())]
+    if len(beats) < 4:
+        raise ValueError(f"{Path(path).name}: only {len(beats)} beats detected in the bed")
+    return beats, downbeats or beats[::4], robust_clock(beats, bpm_hint)
+
+
+#: Musical relationships a bed may be played at. A bed is stretched to ``lead_bpm * a / b``, so
+#: (2,1) means "the bed plays at twice his tempo", which is how a slow 60 BPM recording sits over
+#: a 120 BPM vocal without being stretched by an octave.
+BED_RATIOS: tuple[tuple[int, int], ...] = ((1, 1), (2, 1), (1, 2), (3, 2), (2, 3), (4, 3), (3, 4), (3, 1), (1, 3))
+
+
+def choose_bed_ratio(
+    lead_bpm: float, bed_bpm: float, *, max_stretch: float = 0.12
+) -> dict[str, Any]:
+    """Pick the tempo relationship that stretches the bed least, and say how much it stretches.
+
+    Stretching is not free: past a few percent a phase vocoder starts to smear transients and the
+    bed's own groove goes soft under the voice. So the relationship is chosen to *minimise* the
+    stretch, not for musical neatness, and a pairing whose best option still exceeds
+    ``max_stretch`` is refused here rather than rendered and apologised for.
+
+    ``max_stretch`` is a dial, not a law: 12 % is where the smearing becomes audible on percussive
+    material in this repo's own bench, and a pairing worth breaking it for can pass a larger one.
+    """
+    best: dict[str, Any] | None = None
+    for a, b in BED_RATIOS:
+        target = lead_bpm * a / b
+        stretch = target / bed_bpm - 1.0
+        cand = {
+            "ratio": [a, b],
+            "bed_bpm_target": round(target, 3),
+            "stretch_pct": round(stretch * 100.0, 2),
+            "abs_stretch": abs(stretch),
+        }
+        if best is None or cand["abs_stretch"] < best["abs_stretch"]:
+            best = cand
+    assert best is not None
+    best["max_stretch_pct"] = round(max_stretch * 100.0, 2)
+    best["within_limit"] = bool(best["abs_stretch"] <= max_stretch)
+    best["ratio_label"] = f"{best['ratio'][0]}:{best['ratio'][1]}"
+    return best
+
+
+def chroma_relation(lead: str | Path, bed: str | Path, *, sample_rate: int = 22050) -> dict[str, Any]:
+    """A second opinion on the key: chroma correlation between his stem and the bed.
+
+    The key analyzer reports 0.5 confidence on every one of his tracks — a solo boombox voice
+    has too few stable triads for it to commit — and 0.5 is not enough to gate a render on. This
+    asks the weaker but independent question instead: do the two chroma distributions line up,
+    both in place (same key) and under any of the twelve rotations (any key)? A pairing that
+    scores high at zero rotation shares a key; one that only scores high under a rotation is
+    harmonically reachable but not in the same key, and the report says which.
+
+    It is a correlation, not a key. It cannot name a tonic, so it is reported *beside* the
+    analyzer's answer rather than instead of it.
+    """
+    import librosa
+
+    from djset.decode import decode_audio
+
+    def _chroma(path: str | Path) -> np.ndarray:
+        y = decode_audio(str(path), sample_rate, channels=1).reshape(-1)
+        return librosa.feature.chroma_cqt(y=y.astype(np.float32), sr=sample_rate).mean(axis=1)
+
+    a, b = _chroma(lead), _chroma(bed)
+    a = a - a.mean()
+    b = b - b.mean()
+    denom = float(np.linalg.norm(a) * np.linalg.norm(b)) or 1e-12
+    at_zero = float(np.dot(a, b) / denom)
+    # ``roll`` is the operation actually applied, not an interval name: np.roll(b, k) moves the
+    # bed's chroma k bins up the circle, so k=7 aligns a bed in D with a lead in A. Naming it a
+    # "rotation" and leaving the sign implicit is how a report ends up claiming the wrong
+    # interval, so the field says roll and the docstring says what a roll is.
+    best_rotation, best = 0, -2.0
+    for k in range(12):
+        value = float(np.dot(a, np.roll(b, k)) / denom)
+        if value > best:
+            best, best_rotation = value, k
+    return {
+        "chroma_correlation": round(at_zero, 4),
+        "chroma_best_roll_semitones": best_rotation,
+        "chroma_best_correlation": round(best, 4),
+        "chroma_note": (
+            "Pearson correlation of mean chroma vectors. At roll 0 it is a same-key measure; "
+            "the best roll is the closest reachable key, where roll k means the bed's chroma "
+            "moved k semitones up the circle (roll 7 aligns a bed in D to a lead in A). "
+            "Reported beside the analyzer's key, never instead of it."
+        ),
+    }
+
+
+def _ffmpeg() -> str:
+    exe = shutil.which("ffmpeg")
+    if not exe:
+        raise SeparatorUnavailable("ffmpeg is required to decode a preview for separation")
+    return exe
+
+
+def separate_vocal(
+    src: str | Path,
+    *,
+    out_dir: str | Path,
+    slug: str,
+    model: str = MODEL_DEFAULT,
+    force: bool = False,
+    sample_rate: int = 44100,
+) -> dict[str, Any]:
+    """Separate one file's vocal, caching the stem by slug. Returns the stem's provenance.
+
+    ``libsndfile`` cannot open an AAC preview, so the source is decoded to float WAV first —
+    that is a format step, not a quality step, and it happens before the model sees anything.
+
+    The cache is keyed by the caller's slug rather than by content hash: the slug names a
+    *recording*, and re-separating the same recording with the same model would only reproduce
+    the same stem. ``force`` re-runs it.
+    """
+    out = Path(out_dir) / f"{slug}.wav"
+    if out.exists() and out.stat().st_size > 0 and not force:
+        return {
+            "path": str(out),
+            "model": model,
+            "cached": True,
+            "seconds": None,
+            "licence": MODEL_CLAUSE,
+        }
+    if not SEPARATOR_BIN.exists():
+        raise SeparatorUnavailable(
+            f"no separator at {SEPARATOR_BIN}. Install it in its own environment:\n"
+            f"  uv venv {SEPARATOR_HOME / 'separator-venv'} --python 3.12\n"
+            f"  uv pip install --python {SEPARATOR_HOME / 'separator-venv' / 'bin' / 'python'} "
+            f"'audio-separator[cpu]' audioread\n"
+            f"It stays out of the project's interpreter on purpose — see MODEL_CLAUSE in "
+            f"djset/mashup/pipeline.py."
+        )
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="djsep-") as tmp:
+        tmp_dir = Path(tmp)
+        wav = tmp_dir / "src.wav"
+        subprocess.run(
+            [_ffmpeg(), "-v", "error", "-y", "-i", str(src), "-ar", str(sample_rate),
+             "-ac", "2", "-c:a", "pcm_f32le", str(wav)],
+            check=True,
+        )
+        stem_dir = tmp_dir / "stems"
+        stem_dir.mkdir()
+        proc = subprocess.run(
+            [str(SEPARATOR_BIN), "--model_file_dir", str(MODEL_DIR), "-m", model,
+             "--output_dir", str(stem_dir), "--output_format", "WAV",
+             "--single_stem", "vocals", str(wav)],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-6:]
+            raise SeparatorUnavailable(
+                f"{SEPARATOR_BIN.name} failed on {Path(src).name} (exit {proc.returncode}):\n"
+                + "\n".join(tail)
+            )
+        got = sorted(stem_dir.glob("*vocals*.wav"))
+        if not got:
+            raise SeparatorUnavailable(f"separator produced no vocal stem for {Path(src).name}")
+        shutil.move(str(got[0]), out)
+    return {
+        "path": str(out),
+        "model": model,
+        "cached": False,
+        "seconds": round(sf.info(str(out)).duration, 3),
+        "licence": MODEL_CLAUSE,
+    }
+
+
+@dataclass(slots=True)
+class VocalMeasure:
+    """What his voice measured as a lead. Every field is measured, none inferred.
+
+    ``beats`` is the grid the render is placed on, and it is measured on ``grid_source`` — his
+    own recording, voice plus whatever he was playing. That is deliberate. On the separated
+    voice alone beat_this has almost nothing rhythmic to lock to: on "Casper the Friendly Ghost"
+    it returned 64.5 BPM with a 5.25 s residual and ``trusted: False``, which is a grid invented
+    from a solo singer's phrasing, not his time. His time lives in the guitar, so the grid comes
+    from the recording, and the vocal-only fit is reported beside it as the evidence that it
+    cannot be used.
+    """
+
+    bpm: float
+    beats: list[float]
+    downbeats: list[float]
+    residual_ms: float
+    trusted: bool
+    excerpt_residual_ms: float
+    drift_cents: float
+    drift_ms_end: float
+    articulation: float | None
+    pulse_strength: float | None
+    pulse_bpm: float | None
+    vocal_bpm: float | None
+    vocal_residual_ms: float | None
+    vocal_trusted: bool | None
+    key: str | None
+    camelot: str | None
+    key_confidence: float | None
+    mid_lufs: float | None
+    out_of_band_db: float
+    n_beats: int
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "fitted_bpm": round(self.bpm, 3),
+            "grid_source": "his recording (voice + his own accompaniment)",
+            "n_beats": self.n_beats,
+            "grid_residual_ms": round(self.residual_ms, 2),
+            "grid_trusted": self.trusted,
+            "excerpt_residual_ms": round(self.excerpt_residual_ms, 2),
+            "tempo_drift_cents": round(self.drift_cents, 1),
+            # How far his performance has wandered from the fitted line by the end of the
+            # excerpt. This is the number that decides whether the render phases: under about
+            # 50 ms it reads as human phrasing, past it the drift is audible against a steady
+            # bed, and that is a decision recorded here rather than an accident found by ear.
+            "drift_ms_at_excerpt_end": round(self.drift_ms_end, 1),
+            "phasing": bool(abs(self.drift_ms_end) > 50.0),
+            "vocal_only_bpm": None if self.vocal_bpm is None else round(self.vocal_bpm, 3),
+            "vocal_only_residual_ms": (
+                None if self.vocal_residual_ms is None else round(self.vocal_residual_ms, 2)
+            ),
+            "vocal_only_grid_trusted": self.vocal_trusted,
+            "articulation": None if self.articulation is None else round(self.articulation, 4),
+            "articulation_floor": _LEAD_ARTICULATION_FLOOR,
+            "low_articulation": (
+                None if self.articulation is None
+                else bool(self.articulation < _LEAD_ARTICULATION_FLOOR)
+            ),
+            "pulse_strength": None if self.pulse_strength is None else round(self.pulse_strength, 4),
+            "pulse_bpm": None if self.pulse_bpm is None else round(self.pulse_bpm, 2),
+            "key": self.key,
+            "camelot": self.camelot,
+            "key_confidence": None if self.key_confidence is None else round(self.key_confidence, 3),
+            "stem_mid_lufs_300_4k": None if self.mid_lufs is None else round(self.mid_lufs, 2),
+            "stem_energy_outside_150_6000_hz_db": round(self.out_of_band_db, 2),
+            "articulation_scale": (
+                "djset.library.curate.articulation on the onset envelope -- the same function and "
+                "the same 0..1 scale the 0.479 keeper floor was measured on"
+            ),
+            "measurement_note": (
+                "reference-free: no ground truth exists for a real recording, so no SDR is "
+                "claimed. out-of-band energy is the vocal stem's energy below 150 Hz and above "
+                "6 kHz relative to its total, where a boombox voice has little and a guitar body "
+                "has much."
+            ),
+        }
+
+
+def _bandpass_lufs(x: np.ndarray, sr: int, lo: float, hi: float) -> float | None:
+    from scipy.signal import butter, sosfiltfilt
+
+    from djset.render import measure as meter
+
+    sos = butter(4, [lo, min(hi, sr * 0.45)], btype="bandpass", fs=sr, output="sos")
+    return meter.lufs(sosfiltfilt(sos, x, axis=0).astype(np.float32), sr)
+
+
+def measure_vocal(
+    path: str | Path,
+    *,
+    grid_source: str | Path | None = None,
+    excerpt_s: float = 30.0,
+    sample_rate: int = 44100,
+) -> VocalMeasure:
+    """Beats, tempo, tempo *stability*, articulation and key for one lead.
+
+    Two grids are fitted and both are reported. The placement grid comes from ``grid_source``
+    (his un-separated recording, where his guitar keeps time); the vocal-only grid comes from the
+    stem and exists to show whether it could have been used — usually it cannot, and the number
+    says so instead of the report asserting it.
+
+    Stability is two numbers because a singer can fail either one alone: ``grid_residual_ms``
+    asks whether one straight line describes the preview, and ``tempo_drift_cents`` asks whether
+    its second half agrees with its first. A gradual speed-up hides from the second when it is
+    gradual and from the first when it happens once.
+    """
+    from beat_this.inference import File2Beats
+
+    from djset.analyze.key import KeyAnalyzer
+    from djset.config import Config
+    from djset.decode import decode_audio, readable_path
+    from djset.library.curate import articulation as articulation_score
+    from djset.library.curate import onset_envelope, pulse as pulse_score
+    from djset.types import AnalysisContext, Track
+
+    p = Path(path)
+    tracker = File2Beats(checkpoint_path="final0", dbn=False)
+    grid_path = Path(grid_source) if grid_source else p
+
+    def _beats(path_in: Path) -> tuple[list[float], list[float]]:
+        """beat_this reads wav/ffmpeg-free formats only; a preview is AAC, so decode first."""
+        readable, temp = readable_path(str(path_in), 22050, 1)
+        try:
+            raw_b, raw_d = tracker(str(readable))
+        finally:
+            if temp:
+                Path(temp).unlink(missing_ok=True)
+        return (
+            [float(x) for x in np.sort(np.asarray(raw_b, dtype=np.float64).ravel())],
+            [float(x) for x in np.sort(np.asarray(raw_d, dtype=np.float64).ravel())],
+        )
+
+    beats, downbeats = _beats(grid_path)
+    if len(beats) < 4:
+        raise ValueError(f"{grid_path.name}: only {len(beats)} beats detected")
+    clock: Clock = robust_clock(beats)
+
+    half = len(beats) // 2
+    first = robust_clock(beats[:half]) if half >= 4 else clock
+    second = robust_clock(beats[half:]) if len(beats) - half >= 4 else clock
+    drift = 1200.0 * math.log2(second.bpm / first.bpm)
+
+    end_s = min(excerpt_s, beats[-1]) if beats else excerpt_s
+    in_span = [b for b in beats if b <= end_s]
+    if len(in_span) >= 4:
+        idx = np.arange(len(in_span), dtype=np.float64)
+        period, t0 = np.polyfit(idx, np.asarray(in_span), 1)
+        r = (np.asarray(in_span) - (t0 + period * idx)) * 1000.0
+        excerpt_residual = float(np.sqrt(np.mean(r**2)))
+    else:
+        excerpt_residual = clock.residual_ms
+
+    # Accumulated wander, measured at the end of the excerpt against a line fitted to the whole
+    # span. Unlike the RMS residual this is signed and end-pointed, which is what a listener
+    # hears: the voice arriving late against a bed that did not move.
+    if len(in_span) >= 4:
+        idx = np.arange(len(in_span), dtype=np.float64)
+        period, t0 = np.polyfit(idx, np.asarray(in_span), 1)
+        drift_ms_end = float((np.asarray(in_span)[-1] - (t0 + period * idx[-1])) * 1000.0)
+    else:
+        drift_ms_end = 0.0
+
+    # The vocal-only fit, kept as evidence rather than as a fallback.
+    vocal_bpm = vocal_residual = None
+    vocal_trusted = None
+    if grid_path != p:
+        v_beats, _ = _beats(p)
+        if len(v_beats) >= 4:
+            v_clock = robust_clock(v_beats)
+            vocal_bpm, vocal_residual, vocal_trusted = (
+                v_clock.bpm, v_clock.residual_ms, v_clock.trusted,
+            )
+
+    # librosa 1.0.1's onset_strength takes a (N, 1) array for a *multichannel* signal and hangs
+    # on it (it warns about a one-sample input and never returns). The decode returns exactly
+    # that shape, so the flatten is load-bearing, not tidiness.
+    mono = decode_audio(str(p), 22050, channels=1).reshape(-1)
+    env = onset_envelope(mono)
+    articulation = articulation_score(env)
+    pulse_strength, pulse_bpm = pulse_score(env)
+
+    full = decode_audio(str(p), sample_rate, channels=2)
+    mid = _bandpass_lufs(full, sample_rate, 300.0, 4000.0)
+    from scipy.signal import butter, sosfiltfilt
+
+    low = sosfiltfilt(butter(4, 150.0, btype="lowpass", fs=sample_rate, output="sos"), full, axis=0)
+    high = sosfiltfilt(butter(4, 6000.0, btype="highpass", fs=sample_rate, output="sos"), full, axis=0)
+    total = float(np.sum(full.astype(np.float64) ** 2))
+    outside = float(np.sum(low.astype(np.float64) ** 2) + np.sum(high.astype(np.float64) ** 2))
+    out_of_band = 10.0 * math.log10(max(outside, 1e-20) / max(total, 1e-20))
+
+    track = Track(track_id=p.stem, path=p)
+    ctx = AnalysisContext(track=track, audio_path=p, cfg=Config.resolve())
+    key_attrs = KeyAnalyzer().run(ctx)
+
+    def _v(name: str) -> Any:
+        attr = key_attrs.get(name)
+        value = getattr(attr, "value", attr)
+        if isinstance(value, dict):
+            return value.get("name", value)
+        return value
+
+    return VocalMeasure(
+        bpm=clock.bpm,
+        beats=beats,
+        downbeats=downbeats or beats[::4],
+        residual_ms=clock.residual_ms,
+        trusted=clock.trusted,
+        excerpt_residual_ms=excerpt_residual,
+        drift_cents=drift,
+        drift_ms_end=drift_ms_end,
+        articulation=articulation,
+        pulse_strength=pulse_strength,
+        pulse_bpm=pulse_bpm,
+        vocal_bpm=vocal_bpm,
+        vocal_residual_ms=vocal_residual,
+        vocal_trusted=vocal_trusted,
+        key=_v("key"),
+        camelot=_v("camelot"),
+        key_confidence=_v("key_confidence"),
+        mid_lufs=mid,
+        out_of_band_db=out_of_band,
+        n_beats=len(beats),
+    )
+
+
+@dataclass(slots=True)
+class BedFacts:
+    """The bed's measured side: tempo and key from the catalogue, grid from its own beats."""
+
+    bpm: float
+    camelot: str | None
+    onset_energy: float | None
+    pulse: float | None
+    key: str | None
+    source: str
+    relation: dict[str, Any] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "fitted_bpm": round(self.bpm, 3),
+            "key": self.key,
+            "camelot": self.camelot,
+            "onset_energy": None if self.onset_energy is None else round(self.onset_energy, 4),
+            "pulse": None if self.pulse is None else round(self.pulse, 4),
+            "pulse_floor": _BED_PULSE_FLOOR,
+            "facts_source": self.source,
+            **self.relation,
+        }
+
+
+def bed_facts(
+    db_path: str | Path,
+    *,
+    artist: str,
+    track: str,
+    bpm: float,
+    beats: list[float],
+    lead_camelot: str | None,
+) -> BedFacts:
+    """Read the bed's measurements out of the catalogue, and state the key relation.
+
+    The catalogue is the authority for a bed the project already owns (``analysis`` row written
+    by the same analyzers that would be re-run here). A bed with no row falls back to a beat
+    grid fitted from ``beats`` and says so in ``facts_source`` — the render still works, and the
+    plan cannot be mistaken for one that had a measured key.
+    """
+    import sqlite3
+
+    key = camelot = None
+    onset_energy = pulse = None
+    source = "grid only"
+    want = f"{artist.strip()} - {track.strip()}".lower()
+    conn = sqlite3.connect(str(db_path))
+    try:
+        conn.row_factory = sqlite3.Row
+        # Previews carry no tags: their artist and title exist only in the filename, so the
+        # match is on the path stem with the fetcher's content-hash suffix stripped. Matching on
+        # tag_artist would silently find nothing and downgrade every bed to "grid only".
+        for row in conn.execute(
+            "SELECT f.path, a.camelot, a.key_name, a.onset_energy FROM analysis a "
+            "JOIN file f ON f.file_id = a.file_id"
+        ):
+            name = Path(row["path"]).stem
+            if name.endswith("]") and " [" in name:
+                name = name[: name.rindex(" [")]
+            if name.lower() == want:
+                key, camelot = row["key_name"], row["camelot"]
+                onset_energy = row["onset_energy"]
+                source = "catalog"
+                break
+        cur = conn.execute(
+            "SELECT pulse, articulation FROM curation WHERE lower(artist) = lower(?) "
+            "AND lower(track) = lower(?) LIMIT 1",
+            (artist, track),
+        ).fetchone()
+        if cur:
+            pulse = cur["pulse"]
+            if onset_energy is None:
+                onset_energy = cur["articulation"]
+    finally:
+        conn.close()
+
+    relation: dict[str, Any] = {"lead_camelot": lead_camelot, "bed_camelot": camelot}
+    if lead_camelot and camelot:
+        relation["wheel_distance"] = wheel_distance(lead_camelot, camelot)
+        relation["compatible"] = camelot in compatible_keys(lead_camelot)
+    else:
+        relation["wheel_distance"] = None
+        relation["compatible"] = None
+
+    clock = robust_clock(beats, bpm)
+    return BedFacts(
+        bpm=clock.bpm,
+        camelot=camelot,
+        onset_energy=onset_energy,
+        pulse=pulse,
+        key=key,
+        source=source,
+        relation=relation,
+    )
+
+
+def render_pairing(
+    *,
+    name: str,
+    lead: Layer,
+    bed: Layer,
+    out_path: str | Path,
+    measurements: dict[str, Any],
+    seconds: float | None = None,
+    master_bpm: float | None = None,
+    bed_ratio: tuple[int, int] = (1, 1),
+    bed_under_lead_db: float = 3.0,
+    bed_duck_db: float = 0.0,
+    notes: str = "",
+) -> dict[str, Any]:
+    """Render through :func:`build_mashup` and attach the measurements the plan cannot know.
+
+    ``build_mashup`` measures what the *render* did; it cannot know how the vocal was obtained or
+    what the source's tempo did before it was rendered. Those facts travel in ``measurements`` and
+    are merged into the returned plan, so one JSON answers every question about a render.
+    """
+    spec = MashupSpec(
+        name=name,
+        lead=lead,
+        bed=bed,
+        seconds=seconds,
+        master_bpm=master_bpm,
+        bed_ratio=bed_ratio,
+        bed_under_lead_db=bed_under_lead_db,
+        bed_duck_db=bed_duck_db,
+        notes=notes,
+    )
+    plan = build_mashup(spec, out_path)
+    plan["source_measurements"] = measurements
+    return plan
+
+
+def write_measurements(plan: dict[str, Any], path: str | Path) -> Path:
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(plan, indent=2, sort_keys=False) + "\n")
+    return out

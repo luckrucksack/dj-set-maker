@@ -295,6 +295,48 @@ def _build_parser() -> _DjsetArgumentParser:
                               help="replace a bed a published render was made from")
     clean_parser.set_defaults(command_name="clean-bed")
 
+    # The mashup studio: one command from two tracks to a measured render. The separation it
+    # runs is a subprocess in its own environment (weights licence, see djset/mashup/pipeline.py),
+    # and everything it measures is written beside the render rather than kept in a report.
+    mashup_parser = root_sub.add_parser(
+        "mashup", help="Mashup studio: separate a lead, measure it, render it against a bed"
+    )
+    mashup_sub = mashup_parser.add_subparsers(dest="subcommand", required=True)
+
+    mashup_status = mashup_sub.add_parser(
+        "status", parents=[common], help="What separator and weights are installed, and their licence"
+    )
+    mashup_status.set_defaults(command_name="mashup status")
+
+    mashup_build = mashup_sub.add_parser(
+        "build", parents=[common],
+        help="Separate a lead's voice, measure it, and render it against a bed",
+    )
+    mashup_build.add_argument("--lead", required=True, metavar="ARTIST - TRACK",
+                              help="the lead, as the library names it")
+    mashup_build.add_argument("--bed", required=True, metavar="ARTIST - TRACK",
+                              help="the bed, as the library names it")
+    mashup_build.add_argument("--out", required=True, metavar="WAV", help="where to write the render")
+    mashup_build.add_argument("--plan", default=None, metavar="JSON",
+                              help="measurement sidecar (default: the render's path with .json)")
+    mashup_build.add_argument("--vocal", default=None, metavar="WAV",
+                              help="use this vocal stem instead of running the separator")
+    mashup_build.add_argument("--stems-dir", default=None, metavar="DIR",
+                              help="where separated stems are cached (default: ~/.local/share/djset/mashup-stems)")
+    mashup_build.add_argument("--seconds", type=float, default=None, metavar="S",
+                              help="excerpt length; the render rounds down to a bar line")
+    mashup_build.add_argument("--duck", type=float, default=0.0, metavar="DB",
+                              help="sidechain depth: pull the bed down under his voice by up to DB")
+    mashup_build.add_argument("--bed-under", type=float, default=3.0, metavar="DB",
+                              help="how far under the lead the bed sits in loudness (default 3)")
+    mashup_build.add_argument("--max-stretch", type=float, default=12.0, metavar="PCT",
+                              help="refuse a pairing whose bed must stretch further than this")
+    mashup_build.add_argument("--force-separate", action="store_true",
+                              help="re-run the separator even when a stem is cached")
+    mashup_build.add_argument("--allow-unlocked", action="store_true",
+                              help="render a bed that does not hold one tempo (the plan says so)")
+    mashup_build.set_defaults(command_name="mashup build")
+
     # Last.fm history: read-only, keyless through a community proxy (creating an API key is
     # Pro-gated), stored under ~/.local/share/djset/lastfm/ and never in this tree.
     lastfm_parser = root_sub.add_parser(
@@ -994,6 +1036,192 @@ def _cmd_clean_bed(
             "or the rung was rejected. It renders as it was; the plan records why."
         )
     return 0, _SCHEMA_VERSION, report, [], [], human
+
+
+def _split_credit(text: str) -> tuple[str, str]:
+    """Split ``ARTIST - TRACK`` at the first `` - ``. The artist half never contains it."""
+    if " - " not in text:
+        raise UsageError(f"expected 'ARTIST - TRACK', got {text!r}")
+    artist, track = text.split(" - ", 1)
+    if not artist.strip() or not track.strip():
+        raise UsageError(f"expected 'ARTIST - TRACK', got {text!r}")
+    return artist.strip(), track.strip()
+
+
+def _cmd_mashup_status(args: argparse.Namespace) -> tuple[int, int, dict[str, Any], list[dict], list[dict], list[str]]:
+    """Say what the separation stage is, and print the clause that governs its weights."""
+    from djset.mashup.pipeline import separator_status
+
+    status = separator_status()
+    human = [
+        f"separator: {'installed' if status['installed'] else 'MISSING'} -- {status['binary']}",
+        f"model: {'present' if status['model_present'] else 'MISSING'} -- {status['model']} "
+        f"({status['model_bytes'] / 1e9:.2f} GB)" if status["model_present"] else
+        f"model: MISSING -- {status['model']}",
+        f"licence: {status['licence']}",
+    ]
+    return 0, _SCHEMA_VERSION, status, [], [], human
+
+
+def _cmd_mashup_build(args: argparse.Namespace, cfg: Config) -> tuple[int, int, dict[str, Any], list[dict], list[dict], list[str]]:
+    """Separate, measure, gate and render one pairing. The plan is written beside the render."""
+    from djset.mashup import pipeline
+    from djset.mashup.build import Layer
+    from djset.mashup.naming import filename, label
+
+    lead_artist, lead_track = _split_credit(args.lead)
+    bed_artist, bed_track = _split_credit(args.bed)
+
+    lead_src = pipeline.resolve_preview(lead_artist, lead_track)
+    bed_src = pipeline.resolve_preview(bed_artist, bed_track)
+
+    stems_dir = Path(args.stems_dir) if args.stems_dir else (
+        Path.home() / ".local" / "share" / "djset" / "mashup-stems" / "roformer"
+    )
+    slug = pipeline_slug(f"{lead_artist} - {lead_track}")
+    if args.vocal:
+        separation = {"path": str(args.vocal), "model": "supplied", "cached": True,
+                      "seconds": None, "licence": None}
+    else:
+        try:
+            separation = pipeline.separate_vocal(
+                lead_src, out_dir=stems_dir, slug=slug, force=args.force_separate
+            )
+        except pipeline.SeparatorUnavailable as exc:
+            raise UsageError(str(exc)) from exc
+
+    # The grid comes from his recording, not from the isolated voice: a solo singer gives the
+    # tracker almost nothing rhythmic, and the stem-only fit is reported as evidence of that.
+    vocal_measure = pipeline.measure_vocal(separation["path"], grid_source=lead_src)
+    bed_beats, bed_downbeats, bed_clock = pipeline.measure_bed_grid(bed_src)
+    # The bed's measurements live in the library catalogue (analysis/file/curation), not in the
+    # core mix store; cfg.db_path points at the latter and has no such tables.
+    from djset.library.paths import paths as library_paths
+
+    facts = pipeline.bed_facts(
+        library_paths().catalog,
+        artist=bed_artist,
+        track=bed_track,
+        bpm=bed_clock.bpm,
+        beats=bed_beats,
+        lead_camelot=vocal_measure.camelot,
+    )
+    # A metrical-level check, not a taste check. On "My Yoke Is Heavy" the tracker locked to one
+    # beat in five and returned 10.83 BPM: five seconds per beat is not a tempo anyone performs at,
+    # and a bar at that rate would be 22 s long. Rendering it would produce a file whose structure
+    # came from a tracker error, so it is refused with the number rather than rendered.
+    if not 40.0 <= vocal_measure.bpm <= 200.0:
+        raise UsageError(
+            f"{lead_track}: the beat tracker fitted {vocal_measure.bpm:.2f} BPM "
+            f"({vocal_measure.n_beats} beats, {vocal_measure.residual_ms:.0f} ms residual), which "
+            f"is not a plausible beat level. This is a tracker error on a loose performance, not "
+            f"a tempo; the pairing is refused rather than rendered against a wrong bar length."
+        )
+
+    ratio = pipeline.choose_bed_ratio(
+        vocal_measure.bpm, bed_clock.bpm, max_stretch=args.max_stretch / 100.0
+    )
+    if not ratio["within_limit"]:
+        raise UsageError(
+            f"{label(lead_track, bed_track)}: the bed has to stretch "
+            f"{ratio['stretch_pct']:+.2f} % to sit at his tempo (best relationship "
+            f"{ratio['ratio_label']}, limit {ratio['max_stretch_pct']:.1f} %). Stretching further "
+            f"smears the bed's transients; pick a bed nearer his {vocal_measure.bpm:.1f} BPM, or "
+            f"raise --max-stretch deliberately."
+        )
+
+    lead_layer = Layer(
+        label=lead_track,
+        path=separation["path"],
+        role="vocal",
+        beats=vocal_measure.beats,
+        downbeats=vocal_measure.downbeats,
+        bpm_hint=vocal_measure.bpm,
+        key=vocal_measure.camelot,
+    )
+    bed_layer = Layer(
+        label=bed_track,
+        path=str(bed_src),
+        role="instrumental",
+        beats=bed_beats,
+        downbeats=bed_downbeats,
+        bpm_hint=bed_clock.bpm,
+        key=facts.camelot,
+    )
+
+    plan_path = Path(args.plan) if args.plan else Path(args.out).with_suffix(".json")
+    chroma = pipeline.chroma_relation(separation["path"], bed_src)
+    measurements = {
+        "lead_source": str(lead_src),
+        "bed_source": str(bed_src),
+        "separation": separation,
+        "vocal": vocal_measure.as_dict(),
+        "bed": facts.as_dict(),
+        "tempo_relation": ratio,
+        "key_second_opinion": chroma,
+        "phasing": {
+            "drift_ms_at_excerpt_end": round(vocal_measure.drift_ms_end, 1),
+            "phasing_render": bool(abs(vocal_measure.drift_ms_end) > 50.0),
+            "note": (
+                "his voice is rendered at natural speed: the lead's stretch ratio is 1.0 by "
+                "construction (master_bpm is his own fitted tempo), so his drift is never "
+                "corrected. Where it accumulates past 50 ms against a steady bed the render "
+                "phases on purpose -- a Reich-like drift -- and that is recorded here rather "
+                "than removed."
+            ),
+        },
+        "gate": {
+            "stretch_within_limit": ratio["within_limit"],
+            "grid_trusted": vocal_measure.trusted,
+            "low_articulation": vocal_measure.articulation is not None
+            and vocal_measure.articulation < 0.479,
+            "bed_pulse_ok": facts.pulse is None or facts.pulse >= 0.35,
+        },
+    }
+
+    try:
+        plan = pipeline.render_pairing(
+            name=label(lead_track, bed_track),
+            lead=lead_layer,
+            bed=bed_layer,
+            out_path=args.out,
+            measurements=measurements,
+            seconds=args.seconds,
+            master_bpm=vocal_measure.bpm,
+            bed_ratio=tuple(ratio["ratio"]),  # type: ignore[arg-type]
+            bed_under_lead_db=args.bed_under,
+            bed_duck_db=args.duck,
+        )
+    except ValueError as exc:
+        raise UsageError(str(exc)) from exc
+
+    written = pipeline.write_measurements(plan, plan_path)
+    human = [
+        f"rendered {filename(lead_track, bed_track)}",
+        f"  lead: {lead_track} -- {vocal_measure.bpm:.2f} BPM fitted, "
+        f"{vocal_measure.excerpt_residual_ms:.1f} ms from the grid, "
+        f"{vocal_measure.drift_cents:+.1f} cents first half to second",
+        f"  bed:  {bed_track} -- {bed_clock.bpm:.2f} BPM, stretched "
+        f"{ratio['stretch_pct']:+.2f} % at {ratio['ratio_label']}",
+        f"  key:  {vocal_measure.camelot or '?'} vs {facts.camelot or '?'} "
+        f"(wheel distance {facts.relation.get('wheel_distance')})",
+        f"  articulation: {vocal_measure.articulation} (floor 0.479) -- "
+        + (
+            "below the floor: the bed is ducked under him"
+            if (vocal_measure.articulation or 1.0) < 0.479
+            else "clears the floor: his articulation survives the bed's percussion"
+        ),
+        f"  out: {plan['path']} -- {plan.get('lufs')} LUFS, {plan.get('true_peak_db')} dBTP",
+        f"  plan: {written}",
+    ]
+    return 0, _SCHEMA_VERSION, plan, [], [], human
+
+
+def pipeline_slug(text: str) -> str:
+    """A stem's cache name: the same slug the filename uses, so a stem and a render agree."""
+    from djset.mashup.naming import slug_part
+
+    return slug_part(text)
 
 
 def _cmd_lastfm_sync(args: argparse.Namespace, *, progress: bool = True):
@@ -2314,6 +2542,10 @@ def _dispatch(
         raise UsageError("call the effects rack as: djset effects … (its flags come after the word)")
     if cmd == "clean-bed":
         return _cmd_clean_bed(args)
+    if cmd == "mashup status":
+        return _cmd_mashup_status(args)
+    if cmd == "mashup build":
+        return _cmd_mashup_build(args, cfg)
     if cmd == "library scan":
         return _cmd_library_scan(args)
     if cmd == "library identify":

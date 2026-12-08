@@ -253,6 +253,17 @@ class MashupSpec:
     # that the bed is unlocked, so nothing downstream can mistake it for a locked render.
     allow_unlocked_bed: bool = False
     bed_under_lead_db: float = 3.0
+    # Sidechain depth: when the lead is singing, the bed is pulled down by up to this many dB.
+    # A sustained, midrange, low-articulation lead is the hardest kind to sit over a busy bed —
+    # the repo's texture law says a lead like that fails by articulation, not by timbre — so the
+    # bed has to leave room rather than be told to be quieter everywhere. 0.0 = off, and the
+    # render is then identical to what it was before this existed.
+    bed_duck_db: float = 0.0
+    # How far below the lead's own 95th-percentile mid-band level the duck starts engaging. A
+    # wider range ducks less often and more deeply; this is the dial, not a constant.
+    bed_duck_range_db: float = 18.0
+    bed_duck_attack_ms: float = 10.0
+    bed_duck_release_ms: float = 180.0
     target_lufs: float = -13.0
     ceiling_db: float = -1.0
     sample_rate: int = 44100
@@ -461,6 +472,65 @@ def _master(
             limited = limit(audio, sr, ceiling_db=ceiling_db)
             audio = limited.audio
     return audio, limited
+
+
+def duck_gain(
+    lead: np.ndarray,
+    sr: int,
+    *,
+    depth_db: float,
+    range_db: float,
+    attack_ms: float,
+    release_ms: float,
+    win_ms: float = 10.0,
+) -> tuple[np.ndarray, dict]:
+    """Per-sample gain for the bed, keyed by the lead's own mid-band level.
+
+    A sidechain, not a compressor: the bed is not made quieter, it is made quieter *where he is
+    singing*, which is the only version of "leave him room" that does not also flatten the bed's
+    own dynamics. The key is the lead's 300-4000 Hz level — the band the two parts compete in —
+    so a quiet breath does not open a hole and a loud chorus does.
+
+    The follower is a one-pole with separate attack and release, run at a 10 ms hop and linearly
+    interpolated back to sample rate. Both constants are spec parameters, the mapping is
+    arithmetic, and nothing here depends on iteration order, so the curve is reproducible to the
+    sample.
+    """
+    from scipy.signal import butter, sosfiltfilt
+
+    sos = butter(4, [300.0, min(4000.0, sr * 0.45)], btype="bandpass", fs=sr, output="sos")
+    band = sosfiltfilt(sos, lead, axis=0).astype(np.float64)
+    hop = max(1, int(sr * win_ms / 1000.0))
+    n = (len(band) // hop) * hop
+    if n < hop * 4:
+        flat = np.ones(len(lead), dtype=np.float32)
+        return flat, {"depth_db": 0.0, "max_reduction_db": 0.0, "mean_reduction_db": 0.0,
+                      "active_fraction": 0.0, "note": "lead too short to duck"}
+    mono = np.abs(band[:n]).max(axis=1)
+    level = np.sqrt(np.mean(mono.reshape(-1, hop) ** 2, axis=1))
+    db = 20.0 * np.log10(np.maximum(level, 1e-9))
+    ref = float(np.percentile(db, 95))
+    activity = np.clip((db - (ref - range_db)) / max(range_db, 1e-9), 0.0, 1.0)
+    a_att = math.exp(-win_ms / max(attack_ms, 1e-3))
+    a_rel = math.exp(-win_ms / max(release_ms, 1e-3))
+    smoothed = np.empty_like(activity)
+    y = 0.0
+    for i, x in enumerate(activity):
+        a = a_att if x > y else a_rel
+        y = a * y + (1.0 - a) * float(x)
+        smoothed[i] = y
+    gain_db = -float(depth_db) * smoothed
+    centres = np.arange(len(gain_db), dtype=np.float64) * hop + hop / 2.0
+    gain = np.interp(np.arange(len(lead), dtype=np.float64), centres, 10.0 ** (gain_db / 20.0))
+    report = {
+        "depth_db": round(float(depth_db), 2),
+        "range_db": round(float(range_db), 2),
+        "max_reduction_db": round(float(-gain_db.min()), 2),
+        "mean_reduction_db": round(float(-gain_db.mean()), 2),
+        "active_fraction": round(float(np.mean(gain_db < -1.0)), 4),
+        "key_band_hz": [300.0, 4000.0],
+    }
+    return gain.astype(np.float32), report
 
 
 def _onset_env(x: np.ndarray, sr: int, hop: int = 441) -> np.ndarray:
@@ -810,6 +880,20 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
     if spec.bed.lowpass_hz:
         bed_sig = apply_eq(bed_sig, sr, np.ones(len(bed_sig)), "lowpass", filter_hz=spec.bed.lowpass_hz)
 
+    # Sidechain. Computed from the finished lead and applied to the finished bed at the sum, so
+    # the balance below is measured on the unducked bed and the two numbers stay comparable with
+    # a render that has no duck at all.
+    duck = np.ones(len(bed_sig), dtype=np.float32)
+    duck_report: dict | None = None
+    if spec.bed_duck_db > 0.0:
+        duck, duck_report = duck_gain(
+            lead_sig, sr,
+            depth_db=spec.bed_duck_db,
+            range_db=spec.bed_duck_range_db,
+            attack_ms=spec.bed_duck_attack_ms,
+            release_ms=spec.bed_duck_release_ms,
+        )
+
     # Balance: put the bed a fixed distance under the lead in loudness, measured on the actual
     # stems rather than guessed, then normalise the sum. Loudness, not peak — a peak match
     # leaves a dense bed buried under a sparse vocal and vice versa.
@@ -840,7 +924,7 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
         bed_gain = gain
 
     mix = (lead_sig * db_to_gain(spec.lead.gain_db)).astype(np.float32)
-    mix += (bed_sig * bed_gain * db_to_gain(spec.bed.gain_db)).astype(np.float32)
+    mix += (bed_sig * (bed_gain * duck[:, None]) * db_to_gain(spec.bed.gain_db)).astype(np.float32)
 
     # Edges. A preview starts mid-waveform and the excerpt ends on a bar line, which is
     # still mid-waveform; both are clicks without a ramp, and neither is the source's fault.
@@ -973,6 +1057,7 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
             "channel": spec.bed.channel,
         },
         "limiter_gain_reduction_db": round(limited.gain_reduction_db, 2),
+        "bed_duck": duck_report,
         "target_lufs": spec.target_lufs,
         "loudness_shortfall_db": (
             None if (m := meter.lufs(audio, sr)) is None else round(spec.target_lufs - m, 2)

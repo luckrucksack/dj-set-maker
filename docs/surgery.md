@@ -508,10 +508,44 @@ that stem is quiet because the separator failed on it, that is a separator probl
 - **No weights are adopted, downloaded, or committed.** The module is classical DSP:
   STFT, band matrices, a Wiener solve, smoothstep masks.
 - **BS-RoFormer / Mel-RoFormer are not shipped.** The `lucidrains` code is MIT, but the HF
-  checkpoints carry per-checkpoint licences, several non-commercial or unlicensed. Per the
-  project rule, that needs the `model-weights-licence-audit` skill before adoption, and the
-  audit has not been done. `model_swap` stays a manual rung until it is.
+  checkpoints carry per-checkpoint licences, several non-commercial or unlicensed. The audit
+  has now been done for one of them, and the answer is *subprocess only*: see §5.1.
 - **UVR is MIT** and was read for technique, not vendored.
+
+### 5.1 The separator benchmark, and the licence that decided the shape of it
+
+"Which separator" was an open question in this document ("the separator is the weakest link").
+It is measured now, on this project's actual hard case: Daniel Johnston's boombox recordings,
+where the voice and the guitar share one microphone.
+
+**Method.** Ground truth is constructed, so the SDR is a real measurement and not a proxy. His
+separated vocal is placed 6 dB under a known bed (Walter Wanderley, "Baia", instrumental), and
+each model is asked to recover that vocal from the mixture. The matrix is crossed — each model's
+own stem is used as truth in one arm and the other model's stem in the second — so neither model
+gets to be its own judge:
+
+| truth (the vocal in the mixture) | recovered by `htdemucs_ft` | recovered by mel-band RoFormer |
+| --- | --- | --- |
+| `htdemucs_ft` vocal | 9.03 dB | **13.66 dB** |
+| RoFormer vocal | 8.90 dB | **13.54 dB** |
+
+**Result: mel-band RoFormer, by 4.6 dB, in both arms.** `vocals_mel_band_roformer.ckpt`, run
+through `audio-separator` (MIT), is the pass-1 separator for anything that needs a clean voice.
+
+**The licence finding, and what it forced.** The architecture (`lucidrains/BS-RoFormer`) and the
+runner (`nomadkaraoke/python-audio-separator`) are MIT. The checkpoint is a separately hosted
+work under the author's own terms, not the MIT licence's. Per `AGENTS.md` ("a model we cannot
+licence is a model we cannot ship, whatever its SDR") it is therefore:
+
+- **never imported** — it runs as a subprocess in its own interpreter
+  (`~/.local/share/djset/separator-venv`), so no restricted code enters this repository;
+- **never committed** — fetched at runtime into `~/.local/share/djset/separator-models`;
+- **printed** — `djset mashup status` states the clause verbatim, and every render plan records
+  which model produced the stem and under what terms.
+
+The MIT-licensed alternative stays the default for anything the project ships as a dependency.
+Demucs is weaker here by 4.6 dB and that is the price of a licence the repo can inherit.
+
 
 ---
 
