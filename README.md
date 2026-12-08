@@ -33,4 +33,9 @@ python -m djset models list --json
 python -m pytest tests -q
 DJSET_BENCH=1 python -m pytest tests/acceptance -q
 python -m djset bench run --manifest bench/manifest.csv --json
+python -m djset lastfm sync --user <name>   # once; then just `lastfm sync`
+python -m djset lastfm status --json
 ```
+
+Last.fm history lives outside the repo (`~/.local/share/djset/lastfm/`) — see
+[docs/lastfm.md](docs/lastfm.md).

@@ -77,6 +77,17 @@ class UpstreamFailed(DjsetError):
     exit_code: int = 2
 
 
+class LastfmError(DjsetError):
+    """Last.fm could not be read: no transport, a refusal, or a body we cannot trust.
+
+    Distinct from :class:`UpstreamFailed` because the fix is different — a missing API key
+    or an unknown username is a configuration answer, not a retry.
+    """
+
+    code: str = "lastfm"
+    exit_code: int = 2
+
+
 class SchemaVersionMismatch(DjsetError):
     code: str = "schema-version"
     exit_code: int = 3

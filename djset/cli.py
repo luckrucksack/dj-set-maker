@@ -280,6 +280,40 @@ def _build_parser() -> _DjsetArgumentParser:
                               help="replace a bed a published render was made from")
     clean_parser.set_defaults(command_name="clean-bed")
 
+    # Last.fm history: read-only, keyless through a community proxy (creating an API key is
+    # Pro-gated), stored under ~/.local/share/djset/lastfm/ and never in this tree.
+    lastfm_parser = root_sub.add_parser(
+        "lastfm", help="Chris's Last.fm history: sync it locally, or report on it"
+    )
+    lastfm_sub = lastfm_parser.add_subparsers(dest="subcommand", required=True)
+
+    lastfm_sync = lastfm_sub.add_parser(
+        "sync", parents=[common],
+        help="Fetch new scrobbles and the loved list into ~/.local/share/djset/lastfm/",
+    )
+    lastfm_sync.add_argument(
+        "--user", default=None, metavar="NAME",
+        help="Last.fm username (stored in the config file, never in the repo)",
+    )
+    lastfm_sync.add_argument(
+        "--full", action="store_true",
+        help="Re-read the whole history instead of only plays newer than the newest stored",
+    )
+    lastfm_sync.add_argument(
+        "--pacing", type=float, default=1.0, metavar="SECONDS",
+        help="Pause between requests; the proxy is somebody else's server (default 1.0)",
+    )
+    lastfm_sync.add_argument(
+        "--max-pages", type=int, default=None, metavar="N",
+        help="Stop after N pages per list (a smoke test, not a sync)",
+    )
+    lastfm_sync.set_defaults(command_name="lastfm sync")
+
+    lastfm_status = lastfm_sub.add_parser(
+        "status", parents=[common], help="What is stored, from where, and via which transport"
+    )
+    lastfm_status.set_defaults(command_name="lastfm status")
+
     return parser
 
 
@@ -325,7 +359,7 @@ def _infer_command_name(argv: list[str]) -> str:
             "scan", "analyze", "show", "sequence", "loops", "clean-bed"
         ):
             return tokens[0]
-        if len(tokens) == 2 and tokens[0] in ("db", "models", "bench", "mix"):
+        if len(tokens) == 2 and tokens[0] in ("db", "models", "bench", "mix", "lastfm"):
             return f"{tokens[0]} {tokens[1]}"
     return " ".join(tokens) if tokens else "djset"
 
@@ -691,6 +725,72 @@ def _cmd_clean_bed(
             "  NOTE: the bed was not cleaned -- the vocal stem is below the reference floor "
             "or the rung was rejected. It renders as it was; the plan records why."
         )
+    return 0, _SCHEMA_VERSION, report, [], [], human
+
+
+def _cmd_lastfm_sync(args: argparse.Namespace, *, progress: bool = True):
+    """Fetch what is new. Progress goes to stderr so --json stays parseable."""
+    from djset.lastfm.commands import sync as lastfm_sync
+
+    def on_page(label: str, page: int, total: int, got: int) -> None:
+        if progress:
+            sys.stderr.write(f"\r  {label}: page {page}/{total} (+{got})")
+            sys.stderr.flush()
+            if page == total:
+                sys.stderr.write("\n")
+
+    report = lastfm_sync(
+        user=args.user,
+        full=bool(args.full),
+        pacing=args.pacing,
+        max_pages=args.max_pages,
+        on_page=on_page,
+    )
+    s = report["scrobbles"]
+    human = [
+        f"lastfm sync via {report['transport']} as {report['user']}"
+        + (" (full re-read)" if report["full"] else "")
+        + (f" from {report['from']}" if report["from"] else " (everything)"),
+        f"  requests   {report['requests']}",
+        f"  scrobbles  fetched {report['recent']['fetched']}, added "
+        f"{report['recent']['added']}, already stored {report['recent']['duplicates']}",
+        f"  loved      {report['loved']['count']} (rewritten)",
+        f"  store      {s['count']} plays"
+        + (f", {s['earliest']} .. {s['latest']}" if s["dated"] else ""),
+        *([f"  undated    {s['undated']} plays carry a counter, not a date (old bulk import)"]
+          if s["undated"] else []),
+        "  history    " + (
+            "complete" if report["complete"]
+            else "INCOMPLETE (capped run — the next sync re-reads from the start)"
+        ),
+        f"  files      {report['storage']['scrobbles']}",
+        f"             {report['storage']['loved']}",
+    ]
+    if args.max_pages:
+        human.append(
+            f"  NOTE: --max-pages {args.max_pages} is a smoke test, not a sync. The store is "
+            f"marked incomplete, so the next `djset lastfm sync` re-reads from the start."
+        )
+    return 0, _SCHEMA_VERSION, report, [], [], human
+
+
+def _cmd_lastfm_status(args: argparse.Namespace):
+    from djset.lastfm.commands import status as lastfm_status
+
+    report = lastfm_status()
+    s = report["scrobbles"]
+    human = [
+        f"lastfm: {s['count']} scrobbles, {report['loved']['count']} loved tracks",
+        f"  range      {s['earliest'] or '—'} .. {s['latest'] or '—'}"
+        + (f"  ({s['undated']} plays undated)" if s["undated"] else ""),
+        f"  user       {report['user'] or '(not configured)'}",
+        f"  transport  {report['transport']} (keyless community proxy)",
+        f"  loved sync {report['loved']['synced_at'] or '—'}",
+        f"  history    {'complete' if report['complete'] else 'INCOMPLETE'}",
+        f"  files      {report['storage']['scrobbles']}",
+        f"             {report['storage']['loved']}",
+        f"             {report['storage']['config']}",
+    ]
     return 0, _SCHEMA_VERSION, report, [], [], human
 
 
@@ -1173,6 +1273,10 @@ def _dispatch(
         raise UsageError("call the loop finder as: djset loops … (its flags come after the word)")
     if cmd == "clean-bed":
         return _cmd_clean_bed(args)
+    if cmd == "lastfm sync":
+        return _cmd_lastfm_sync(args, progress=not bool(getattr(args, "json", False)))
+    if cmd == "lastfm status":
+        return _cmd_lastfm_status(args)
     if cmd == "sequence":
         return _cmd_sequence(args, cfg)
     if cmd == "mix build":
