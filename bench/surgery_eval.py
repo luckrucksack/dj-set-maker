@@ -37,6 +37,7 @@ and the whole rung table is kept, because Chris asked for the path, not the endp
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
 from dataclasses import dataclass
@@ -52,7 +53,11 @@ from djset.surgery.loop import run
 from djset.surgery.measure import evaluate
 from djset.surgery.report import plain as _plain, write_json as _write_json
 
-STEMS = Path("/Users/chriscoon/Music/djset-mashups/stems/htdemucs")
+STEMS = Path(
+    os.environ.get(
+        "DJSET_STEMS", Path.home() / "Music" / "djset-mashups" / "stems" / "htdemucs"
+    )
+)
 
 # Pairs chosen for contrast rather than convenience: a rap bed against a rock vocal, and a
 # rock bed against a rap vocal, so neither direction is favoured by the material.

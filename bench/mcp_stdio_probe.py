@@ -6,18 +6,22 @@ import asyncio
 import json
 import os
 import sys
+from pathlib import Path
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-COMMAND = "/Users/chriscoon/workspace/dj-set-maker/bin/djset-mcp"
+_REPO = Path(__file__).resolve().parents[1]
+COMMAND = str(_REPO / "bin" / "djset-mcp")
 
 
 async def main() -> int:
     env = {
         "PATH": os.environ["PATH"],
         "HOME": os.environ["HOME"],
-        "DJSET_DB": "/Users/chriscoon/.local/share/djset/library.db",
+        "DJSET_DB": os.environ.get(
+            "DJSET_DB", str(Path.home() / ".local" / "share" / "djset" / "library.db")
+        ),
     }
     params = StdioServerParameters(command=COMMAND, args=[], env=env)
     async with stdio_client(params) as (read, write):
