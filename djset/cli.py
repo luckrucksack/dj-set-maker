@@ -314,6 +314,110 @@ def _build_parser() -> _DjsetArgumentParser:
     )
     lastfm_status.set_defaults(command_name="lastfm status")
 
+    # The collection: everything Chris owns, including the tracks no render will ever touch.
+    # Personal data lives under DJSET_LIBRARY_HOME (~/.local/share/djset/library), never here.
+    library_parser = root_sub.add_parser(
+        "library", help="Index, identify, enrich, analyze and place a music collection"
+    )
+    library_sub = library_parser.add_subparsers(dest="subcommand", required=True)
+
+    def _lib_common(sub_parser: argparse.ArgumentParser) -> None:
+        sub_parser.add_argument(
+            "--home", default=None, metavar="DIR",
+            help="Library home (default: $DJSET_LIBRARY_HOME or ~/.local/share/djset/library)",
+        )
+
+    lib_scan = library_sub.add_parser(
+        "scan", parents=[common], help="Walk a tree read-only: probe, hash, decode-check, fingerprint"
+    )
+    _lib_common(lib_scan)
+    lib_scan.add_argument("root", help="Directory to index (may be read-only, e.g. an external drive)")
+    lib_scan.add_argument("--jobs", type=int, default=4, help="Parallel decode workers (default 4)")
+    lib_scan.add_argument(
+        "--recheck", action="store_true", help="Re-probe files whose size and mtime are unchanged"
+    )
+    lib_scan.set_defaults(command_name="library scan")
+
+    lib_identify = library_sub.add_parser(
+        "identify", parents=[common], help="Fingerprint → AcoustID → MusicBrainz, or quarantine"
+    )
+    _lib_common(lib_identify)
+    lib_identify.add_argument("--limit", type=int, default=None, metavar="N")
+    lib_identify.add_argument("--recheck", action="store_true", help="Re-resolve files already decided")
+    lib_identify.add_argument("--offline", action="store_true", help="Fingerprint only; no network")
+    lib_identify.add_argument("--no-acoustid", action="store_true")
+    lib_identify.add_argument("--no-musicbrainz", action="store_true")
+    lib_identify.set_defaults(command_name="library identify")
+
+    lib_enrich = library_sub.add_parser(
+        "enrich", parents=[common], help="MusicBrainz / Deezer / Discogs / Last.fm → claims"
+    )
+    _lib_common(lib_enrich)
+    lib_enrich.add_argument("--limit", type=int, default=None, metavar="N")
+    lib_enrich.add_argument(
+        "--sources", default=",".join(("musicbrainz", "deezer", "discogs", "lastfm")),
+        help="Comma-separated subset of musicbrainz,deezer,discogs,lastfm",
+    )
+    lib_enrich.add_argument("--force", action="store_true", help="Re-ask sources already asked")
+    lib_enrich.add_argument("--offline", action="store_true")
+    lib_enrich.set_defaults(command_name="library enrich")
+
+    lib_analyze = library_sub.add_parser(
+        "analyze", parents=[common], help="BPM, key, loudness, DR, onset profile, from local audio"
+    )
+    _lib_common(lib_analyze)
+    lib_analyze.add_argument("--limit", type=int, default=None, metavar="N")
+    lib_analyze.add_argument("--force", action="store_true")
+    lib_analyze.add_argument("--analyzers", default="tempo,key,energy")
+    lib_analyze.set_defaults(command_name="library analyze")
+
+    lib_dedupe = library_sub.add_parser(
+        "dedupe", parents=[common], help="Find duplicate copies; --apply moves losers to trash"
+    )
+    _lib_common(lib_dedupe)
+    lib_dedupe.add_argument("--apply", action="store_true", help="Move the losing copies to trash")
+    lib_dedupe.add_argument("--limit-groups", type=int, default=None, metavar="N")
+    lib_dedupe.set_defaults(command_name="library dedupe")
+
+    lib_place = library_sub.add_parser(
+        "place", parents=[common], help="Canonical tree + crates + rekordbox.xml (plan first)"
+    )
+    _lib_common(lib_place)
+    lib_place.add_argument("dest", help="Where the canonical tree goes")
+    lib_place.add_argument("--apply", action="store_true", help="Execute the printed plan")
+    lib_place.add_argument("--copy", action="store_true", help="Real copies instead of hardlinks")
+    lib_place.add_argument("--move", action="store_true", help="Move the originals (destructive)")
+    lib_place.add_argument(
+        "--write-tags", action="store_true",
+        help="Write MBIDs/ISRC/BPM/key/ReplayGain into the placed files (forces --copy)",
+    )
+    lib_place.add_argument("--include-unidentified", action="store_true")
+    lib_place.add_argument("--rekordbox", default=None, metavar="XML", help="Also write this XML")
+    lib_place.add_argument("--limit", type=int, default=None, metavar="N")
+    lib_place.set_defaults(command_name="library place")
+
+    lib_export = library_sub.add_parser(
+        "export", parents=[common], help="Rekordbox-compatible XML from the catalog"
+    )
+    _lib_common(lib_export)
+    lib_export.add_argument("root", help="The placed tree to describe")
+    lib_export.add_argument("--rekordbox", required=True, metavar="XML")
+    lib_export.add_argument("--limit", type=int, default=None, metavar="N")
+    lib_export.set_defaults(command_name="library export")
+
+    lib_sidecar = library_sub.add_parser(
+        "sidecar", parents=[common], help="Write per-track JSON keyed by content hash"
+    )
+    _lib_common(lib_sidecar)
+    lib_sidecar.add_argument("--limit", type=int, default=None, metavar="N")
+    lib_sidecar.set_defaults(command_name="library sidecar")
+
+    lib_status = library_sub.add_parser(
+        "status", parents=[common], help="What has actually been done, per stage"
+    )
+    _lib_common(lib_status)
+    lib_status.set_defaults(command_name="library status")
+
     return parser
 
 
@@ -359,7 +463,9 @@ def _infer_command_name(argv: list[str]) -> str:
             "scan", "analyze", "show", "sequence", "loops", "clean-bed"
         ):
             return tokens[0]
-        if len(tokens) == 2 and tokens[0] in ("db", "models", "bench", "mix", "lastfm"):
+        if len(tokens) == 2 and tokens[0] in (
+            "db", "models", "bench", "mix", "lastfm", "library"
+        ):
             return f"{tokens[0]} {tokens[1]}"
     return " ".join(tokens) if tokens else "djset"
 
@@ -1244,6 +1350,309 @@ def _cmd_taste(args: argparse.Namespace, cfg: Config):
         conn.close()
 
 
+# --------------------------------------------------------------------------------------------
+# library: the collection (personal data lives outside the repo, under DJSET_LIBRARY_HOME)
+# --------------------------------------------------------------------------------------------
+
+
+def _library_paths(args: argparse.Namespace):
+    from djset.library.paths import paths as lib_paths
+
+    home = getattr(args, "home", None)
+    return lib_paths(home) if home else lib_paths()
+
+
+def _library_open(args: argparse.Namespace):
+    from djset.library import catalog
+
+    lib = _library_paths(args)
+    return catalog.open_catalog(lib), lib
+
+
+def _library_http(lib, *, offline: bool):
+    """A polite client, or None when the run is offline."""
+    if offline:
+        return None
+    from djset.library.net import PoliteHTTP
+
+    return PoliteHTTP(cache_dir=lib.cache)
+
+
+def _gib(n: int | float) -> str:
+    return f"{n / (1024 ** 3):.2f} GiB"
+
+
+def _cmd_library_scan(args: argparse.Namespace):
+    from djset.library import scan as libscan
+
+    conn, lib = _library_open(args)
+    try:
+        report = libscan.scan(conn, args.root, jobs=args.jobs, recheck=bool(args.recheck))
+    finally:
+        conn.close()
+    data = report.as_dict()
+    human = [
+        f"scanned {report.root}",
+        f"  added      {report.added}",
+        f"  updated    {report.updated}",
+        f"  unchanged  {report.unchanged}",
+        f"  not audio  {report.non_audio}",
+        f"  unreadable {report.unreadable}",
+        f"  decode bad {report.decode_failed}",
+        f"  hashed     {_gib(report.bytes_hashed)}",
+        f"  catalog    {lib.home / 'catalog.db'}",
+    ]
+    if report.decode_failed:
+        human.append(
+            f"  NOTE: {report.decode_failed} file(s) have a valid header but do not decode "
+            f"cleanly. They are indexed and flagged; `djset library status` counts them."
+        )
+    return 0, _SCHEMA_VERSION, data, report.warnings, report.errors, human
+
+
+def _cmd_library_identify(args: argparse.Namespace):
+    from djset.library import identify as libidentify
+
+    conn, lib = _library_open(args)
+    try:
+        http = _library_http(lib, offline=bool(args.offline))
+        report = libidentify.identify(
+            conn,
+            http=http,
+            limit=args.limit,
+            recheck=bool(args.recheck),
+            use_acoustid=not args.no_acoustid,
+            use_musicbrainz=not args.no_musicbrainz,
+        )
+    finally:
+        conn.close()
+    data = report.as_dict()
+    human = [
+        f"identified: {report.resolved} resolved, {report.ambiguous} ambiguous, "
+        f"{report.quarantined} quarantined, {report.unidentified} with nothing to go on",
+        f"  fingerprinted {report.fingerprinted} new print(s)"
+        + (" (fpcalc not installed)" if report.no_fingerprint_tool else ""),
+        f"  requests      {report.requests} (+{report.cache_hits} from cache)",
+    ]
+    if report.no_acoustid_key:
+        human.append(
+            "  NOTE: no DJSET_ACOUSTID_KEY, so fingerprints were stored but not looked up. "
+            "A free AcoustID key turns 1,500 text guesses into exact matches."
+        )
+    for item in report.quarantine[:10]:
+        human.append(f"  ? {Path(item['path']).name}: {item['reason']}")
+    if len(report.quarantine) > 10:
+        human.append(f"  ? ... {len(report.quarantine) - 10} more in the quarantine list (--json)")
+    return 0, _SCHEMA_VERSION, data, [], [], human
+
+
+def _cmd_library_enrich(args: argparse.Namespace):
+    from djset.library import enrich as libenrich
+
+    sources = [part.strip() for part in str(args.sources).split(",") if part.strip()]
+    conn, lib = _library_open(args)
+    try:
+        http = _library_http(lib, offline=bool(args.offline))
+        report = libenrich.enrich(
+            conn, http=http, sources=sources, limit=args.limit, force=bool(args.force)
+        )
+    finally:
+        conn.close()
+    data = report.as_dict()
+    human = [
+        f"enriched {report.files} file(s): {report.claims} new claim(s)",
+        *[f"  {name:<12} answered for {count}" for name, count in sorted(report.per_source.items())],
+        *[f"  {name:<12} disabled: {why}" for name, why in sorted(report.disabled.items())],
+        f"  requests     {report.requests} (+{report.cache_hits} from cache)",
+    ]
+    for error in report.errors[:5]:
+        human.append(f"  ! {error['source']}: {error['message']}")
+    return 0, _SCHEMA_VERSION, data, [], [], human
+
+
+def _cmd_library_analyze(args: argparse.Namespace):
+    from djset.library import analyze as libanalyze
+
+    analyzers = tuple(part.strip() for part in str(args.analyzers).split(",") if part.strip())
+    conn, lib = _library_open(args)
+    try:
+        report = libanalyze.analyze(
+            conn, limit=args.limit, force=bool(args.force), analyzers=analyzers
+        )
+    finally:
+        conn.close()
+    data = report.as_dict()
+    per_file = report.seconds / report.analyzed if report.analyzed else 0.0
+    human = [
+        f"analyzed {report.analyzed} track(s) in {report.seconds:.1f}s "
+        f"({per_file:.2f}s each), {report.failed} with a partial failure",
+        *[f"  {name:<16} {count}" for name, count in sorted(report.fields.items())],
+    ]
+    for error in report.errors[:5]:
+        human.append(f"  ! {Path(error['path']).name}: {error['message']}")
+    return 0, _SCHEMA_VERSION, data, [], [], human
+
+
+def _cmd_library_dedupe(args: argparse.Namespace):
+    from djset.library import dedupe as libdedupe
+
+    conn, lib = _library_open(args)
+    try:
+        report = libdedupe.dedupe(
+            conn, lib, apply=bool(args.apply), limit_groups=args.limit_groups
+        )
+    finally:
+        conn.close()
+    data = report.as_dict()
+    human = [
+        f"{report.exact_groups} identical-bytes group(s), "
+        f"{report.same_recording_groups} same-recording group(s), "
+        f"{report.near_groups} near-miss recording(s)",
+        f"  redundant {report.redundant_files} file(s), {_gib(report.redundant_bytes)}",
+    ]
+    for group in report.groups[:12]:
+        human.append(f"  keep {group.as_dict()['keep']}")
+        for drop in group.as_dict()["drop"]:
+            human.append(f"   drop {drop}")
+    if len(report.groups) > 12:
+        human.append(f"  ... {len(report.groups) - 12} more group(s) (--json)")
+    if args.apply:
+        human.append(f"  moved {report.applied} file(s) to {report.trash}")
+        human.append(f"  plan {report.plan_id}: reversible with mv, nothing was deleted")
+    else:
+        human.append("  dry run: nothing moved. Re-run with --apply to move the losing copies.")
+    if report.near:
+        human.append(
+            f"  NOTE: {len(report.near)} recording(s) exist in more than one version "
+            f"(remaster or edit). They are listed, never merged."
+        )
+    return 0, _SCHEMA_VERSION, data, [], [{"message": e} for e in report.errors], human
+
+
+def _cmd_library_place(args: argparse.Namespace):
+    from djset.library import place as libplace
+    from djset.library import sidecar as libsidecar
+
+    mode = "move" if args.move else ("copy" if args.copy or args.write_tags else "link")
+    conn, lib = _library_open(args)
+    try:
+        report = libplace.place(
+            conn,
+            args.dest,
+            paths=lib,
+            apply=bool(args.apply),
+            mode=mode,
+            write_tags=bool(args.write_tags),
+            include_unidentified=bool(args.include_unidentified),
+            limit=args.limit,
+            rekordbox=args.rekordbox,
+        )
+        if args.apply:
+            libsidecar.write_many(
+                conn, lib, file_ids=[op.file_id for op in report.ops], limit=None
+            )
+    finally:
+        conn.close()
+    data = report.as_dict()
+    human = [
+        f"place plan → {report.dest} (mode: {report.mode})",
+        f"  tracks     {report.planned}",
+        f"  skipped    {report.skipped_unidentified} (no title/artist — "
+        f"`--include-unidentified` files them under Unknown)",
+        f"  collisions {report.collisions} (suffixed, never overwritten)",
+        f"  plan       {report.plan_digest[:16] if report.plan_digest else '—'}",
+    ]
+    if report.applied:
+        human += [
+            f"  linked     {report.linked} (hardlinks: no extra bytes)",
+            f"  copied     {report.copied} ({_gib(report.copied_bytes)})",
+            f"  moved      {report.moved}",
+            f"  retagged   {report.retagged}",
+            f"  crates     {sum(1 for c in report.crates if '/' in c)} playlist(s) "
+            f"in {Path(report.dest) / '_crates'}",
+        ]
+        if report.crates:
+            human.append("  " + ", ".join(
+                f"{name} {count}" for name, count in sorted(report.crates.items())[:8]
+            ))
+        for op in report.ops[:5]:
+            human.append(f"  + {Path(op.target).relative_to(Path(report.dest))}")
+    else:
+        for op in report.ops[:10]:
+            human.append(f"  + {Path(op.target).relative_to(Path(report.dest))}")
+        if report.planned > 10:
+            human.append(f"  ... {report.planned - 10} more (--json)")
+        human.append("  dry run: nothing written. Re-run with --apply to execute this plan.")
+    for error in report.errors[:5]:
+        human.append(f"  ! {error}")
+    return 0, _SCHEMA_VERSION, data, [], [], human
+
+
+def _cmd_library_export(args: argparse.Namespace):
+    from djset.library import place as libplace
+    from djset.library import rekordbox as librb
+
+    conn, lib = _library_open(args)
+    try:
+        built = libplace.build_ops(conn, Path(args.root).expanduser(), limit=args.limit)
+        crates: dict[str, list[int]] = {}
+        for index, op in enumerate(built.ops):
+            for crate in libplace._crate_name(op):
+                crates.setdefault(crate, []).append(index)
+        written = librb.write_xml(built.ops, Path(args.rekordbox).expanduser(), crates=crates)
+    finally:
+        conn.close()
+    human = [
+        f"wrote {written}",
+        f"  tracks    {len(built.ops)}",
+        f"  playlists {len(crates)}",
+        "  import: Rekordbox → Preferences → Advanced → rekordbox xml, then drag the tree in",
+    ]
+    return 0, _SCHEMA_VERSION, {"path": str(written), "tracks": len(built.ops),
+                                "playlists": {k: len(v) for k, v in crates.items()}}, [], [], human
+
+
+def _cmd_library_sidecar(args: argparse.Namespace):
+    from djset.library import sidecar as libsidecar
+
+    conn, lib = _library_open(args)
+    try:
+        written = libsidecar.write_many(conn, lib, limit=args.limit)
+    finally:
+        conn.close()
+    human = [f"wrote {written} sidecar(s) under {lib.sidecars}"]
+    return 0, _SCHEMA_VERSION, {"written": written, "dir": str(lib.sidecars)}, [], [], human
+
+
+def _cmd_library_status(args: argparse.Namespace):
+    from djset.library import status as libstatus
+
+    conn, lib = _library_open(args)
+    try:
+        data = libstatus(conn, lib.home)
+    finally:
+        conn.close()
+    data["home"] = str(lib.home)
+    states = data["identity"]
+    human = [
+        f"library: {data['files']} file(s), {_gib(data['bytes'])} under {data['home']}",
+        f"  probed     {data['probed']}",
+        f"  decoded    {data['decoded']} ok, {data['corrupt']} bad",
+        f"  fingerprint {data['fingerprinted']}",
+        f"  identity   {states.get('resolved', 0)} resolved, "
+        f"{states.get('ambiguous', 0)} ambiguous, {states.get('quarantined', 0)} quarantined, "
+        f"{states.get('unidentified', 0)} unidentified",
+        f"  analyzed   {data['analyzed']} (bpm {data['with_bpm']}, key {data['with_key']})",
+        f"  claims     {data['claims']} from "
+        + (", ".join(sorted(data["source_runs"])) or "no source yet"),
+        f"  plans      {data['plans']}",
+    ]
+    if data["missing"]:
+        human.append(f"  missing    {data['missing']} (moved to trash or gone from the source)")
+    return 0, _SCHEMA_VERSION, data, [], [], human
+
+
+
 def _dispatch(
     args: argparse.Namespace, cfg: Config
 ) -> tuple[int, int, Any, list[dict], list[dict], list[str]]:
@@ -1273,6 +1682,24 @@ def _dispatch(
         raise UsageError("call the loop finder as: djset loops … (its flags come after the word)")
     if cmd == "clean-bed":
         return _cmd_clean_bed(args)
+    if cmd == "library scan":
+        return _cmd_library_scan(args)
+    if cmd == "library identify":
+        return _cmd_library_identify(args)
+    if cmd == "library enrich":
+        return _cmd_library_enrich(args)
+    if cmd == "library analyze":
+        return _cmd_library_analyze(args)
+    if cmd == "library dedupe":
+        return _cmd_library_dedupe(args)
+    if cmd == "library place":
+        return _cmd_library_place(args)
+    if cmd == "library export":
+        return _cmd_library_export(args)
+    if cmd == "library sidecar":
+        return _cmd_library_sidecar(args)
+    if cmd == "library status":
+        return _cmd_library_status(args)
     if cmd == "lastfm sync":
         return _cmd_lastfm_sync(args, progress=not bool(getattr(args, "json", False)))
     if cmd == "lastfm status":

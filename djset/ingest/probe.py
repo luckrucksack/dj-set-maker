@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 from pathlib import Path
-from typing import Any
 
 from djset.errors import DecodeError
 
@@ -37,23 +36,6 @@ def content_hash(path: Path) -> str:
     return h.hexdigest()
 
 
-def _extract_tag(easy_mf: Any, key: str) -> str | None:
-    if easy_mf is None:
-        return None
-    tags = getattr(easy_mf, "tags", None)
-    raw = None
-    if tags is not None and hasattr(tags, "get"):
-        raw = tags.get(key)
-    elif hasattr(easy_mf, "get"):
-        raw = easy_mf.get(key)
-    if isinstance(raw, (list, tuple)) and raw:
-        first = raw[0]
-        return str(first) if first is not None else None
-    if isinstance(raw, str):
-        return raw
-    return None
-
-
 def probe_file(path: Path) -> ProbeResult:
     """Probe audio properties and basic tags from an audio file."""
     file_path = Path(path)
@@ -85,46 +67,27 @@ def probe_file(path: Path) -> ProbeResult:
         except (sf.LibsndfileError, OSError, ValueError):
             sf_ok = False
 
-    mutagen_ok = False
-    try:
-        import mutagen
-    except ImportError:
-        mutagen = None
+    # Container facts and tags both come from ffprobe, via the library layer. mutagen is GPL v2
+    # and this repository is MIT; importing it here was a licence violation, not a convenience.
+    from djset.library.scan import ffprobe as ffprobe_media
+    from djset.library.tags import canonical, read_tags
 
-    if mutagen is not None:
-        mutagen_exc = getattr(mutagen, "MutagenError", Exception)
-        try:
-            mf = mutagen.File(file_path)
-        except (mutagen_exc, OSError, ValueError):
-            mf = None
+    media = ffprobe_media(file_path)
+    probe_ok = media is not None
+    if media is not None:
+        bitrate_kbps = media.get("bitrate_kbps")
+        if not sf_ok:
+            duration_s = media.get("duration_s")
+            sample_rate = media.get("sample_rate")
+            channels = media.get("channels")
 
-        if mf is not None:
-            mutagen_ok = True
-            mf_info = getattr(mf, "info", None)
-            if mf_info is not None:
-                bitrate = getattr(mf_info, "bitrate", None)
-                if isinstance(bitrate, (int, float)) and bitrate > 0:
-                    bitrate_kbps = int(bitrate) // 1000
-                if not sf_ok:
-                    length = getattr(mf_info, "length", None)
-                    sr = getattr(mf_info, "sample_rate", None)
-                    ch = getattr(mf_info, "channels", None)
-                    duration_s = float(length) if length is not None else None
-                    sample_rate = int(sr) if sr is not None else None
-                    channels = int(ch) if ch is not None else None
-
-        try:
-            easy_mf = mutagen.File(file_path, easy=True)
-        except (mutagen_exc, OSError, ValueError):
-            easy_mf = None
-
-        if easy_mf is not None:
-            mutagen_ok = True
-            title = _extract_tag(easy_mf, "title")
-            artist = _extract_tag(easy_mf, "artist")
-
-    if not sf_ok and not mutagen_ok:
+    if not sf_ok and not probe_ok:
         raise DecodeError(f"Failed to decode audio file: {file_path}")
+
+    if probe_ok:
+        ident = canonical(read_tags(file_path))
+        title = ident.get("title")
+        artist = ident.get("artist")
 
     digest = content_hash(file_path)
     return ProbeResult(

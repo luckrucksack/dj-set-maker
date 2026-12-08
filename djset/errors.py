@@ -123,3 +123,26 @@ class SequenceError(DjsetError, ValueError):
 
     code: str = "sequence"
     exit_code: int = 1
+
+
+class LibraryError(DjsetError):
+    """The library catalog could not do what was asked.
+
+    Distinct from :class:`UsageError` only in name: a caller of ``djset library`` gets the same
+    exit code, but the message says which step failed — scan, identify, enrich, place — so a
+    6,500-file run that stops at file 4,100 says where it stopped.
+    """
+
+    code: str = "library"
+    exit_code: int = 2
+
+
+class NetworkError(LibraryError):
+    """A metadata source refused, timed out, or answered something we cannot trust.
+
+    Never swallowed into a default value. A MusicBrainz 503 mid-run is a reason to stop and
+    resume, not a reason to record "no match" for the next 400 files.
+    """
+
+    code: str = "network"
+    exit_code: int = 4
