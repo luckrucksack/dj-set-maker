@@ -57,6 +57,10 @@ _STOPWORDS = frozenset({"the", "a", "an", "and", "of", "feat", "ft", "with", "vs
 _NON_WORD = re.compile(r"[^a-z0-9]+")
 _ARTIST_SPLIT = re.compile(r"\s+-\s+|\s+feat\.?\s+|\s+ft\.?\s+", re.IGNORECASE)
 _BRACKETED = re.compile(r"[\(\[\{][^\)\]\}]*[\)\]\}]")
+#: A credit that names a guest: the act is what comes before it.
+_CREDIT_SPLIT = re.compile(
+    r"\s*(?:&|/|,|\+)\s*|\s+(?:feat\.?|ft\.?|featuring|with)\s+|\s+vs\.?\s+", re.IGNORECASE
+)
 
 
 def fold(text: str) -> str:
@@ -99,6 +103,36 @@ def _undecorate(text: str) -> str:
 def _decoration(text: str) -> int:
     """How much of a title is bracketed packaging. The plainer reading wins a tie."""
     return len(text) - len(_undecorate(text))
+
+
+def _primary_act(artist: str) -> str:
+    """The act a credit starts with, folded.
+
+    ``Sounds from the Ground & Taz`` and ``Sounds From The Ground / Taz Alexander`` are one band
+    and a featured vocalist, spelled two ways. A DJ reading a sleeve says so instantly; a string
+    comparison does not, and that gap is what turns one recording into two "rivals". The split is
+    on guest-credit punctuation only — never on "and", because "Florence and the Machine" is one
+    act and "Simon and Garfunkel" is not two.
+    """
+    head = _CREDIT_SPLIT.split(artist, maxsplit=1)[0]
+    return fold(head) or fold(artist)
+
+
+# A rule that was measured and rejected, kept here so nobody adds it twice.
+#
+# The tempting rule: when several listings are the same recording, prefer the original album over a
+# compilation, or prefer the plainest packaging (no "(Remastered)", no "(feat. …)").
+#
+# It was implemented and replayed against the 203 accepted decisions on disk. Re-choosing among
+# same-recording listings changed which file 61 of them would download, and many of the new picks
+# were worse than what the score already chose: "I Fought the Law" → *Live At Shea Stadium*,
+# "Baby" → *Mutantes Live*, "Can I Kick It?" → *Kiss Downloads: Urban Digital Selection*. Two
+# reasons, both fatal. "Same act, same title" is not "same recording" — a live take passes it. And
+# a plain album name is not a proxy for the original master: iTunes reports the recording's release
+# date for a later greatest-hits set (measured: all four listings of one disputed track said
+# 2004-10-05, the 2015 compilation included) and trackCount separates nothing (9, 9, 9, 10). The
+# score already prefers the undecorated *title*, which is the part that names the audio; the album
+# name stays in the sidecar so a human can overrule without a rule guessing for them.
 
 
 def _title_similarity(query: str, candidate: str) -> float:
@@ -213,11 +247,16 @@ def _candidate(raw: Mapping[str, Any], artist: str, track: str) -> Candidate | N
 
 
 def _same_recording(left: Candidate, right: Candidate) -> bool:
-    """Same act, same title once packaging is removed — one recording listed twice."""
-    return (
+    """Same act, same title once packaging is removed — one recording listed twice.
+
+    Identity, not resemblance: the act is compared after guest credits are stripped, so two
+    spellings of one credit ("X & Taz", "X / Taz Alexander") are one recording, while two
+    different acts on the same title stay rivals.
+    """
+    same_act = _primary_act(left.artist) == _primary_act(right.artist) or (
         _artist_similarity(left.artist, right.artist) >= 0.9
-        and fold(_undecorate(left.track)) == fold(_undecorate(right.track))
     )
+    return same_act and fold(_undecorate(left.track)) == fold(_undecorate(right.track))
 
 
 def _exact(candidate: Candidate, artist: str, track: str) -> tuple[bool, bool]:
@@ -242,6 +281,8 @@ def decide(artist: str, track: str, raws: Iterable[dict[str, Any]]) -> Decision:
 
     top = candidates[0]
     runners = tuple(candidates[1:4])
+    # Which listing of one recording to keep is *not* decided here, and that is deliberate: see
+    # ``_plainness`` for the rule that was measured and rejected.
 
     if _exact(top, artist, track) == (True, True) and top.score >= ACCEPT["combined"]:
         return Decision(

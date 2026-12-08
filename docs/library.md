@@ -264,6 +264,10 @@ djset library fetch --top 200 --dry-run  # search and decide, write nothing
 
 ## Does the store still describe audio that exists?
 
+**Prune deletes audio, never sidecars. `verify` reports what is gone. `fetch --refetch-missing`
+restores it from the sidecar.** Those three sentences are the whole contract; everything below is
+why each one exists and what it cost to learn.
+
 Three SQLite files answer questions about audio — `library/catalog.db` (`file.path`),
 `library/previews-store.db` (`asset.path`) and the core store `library.db` (`asset.path`) — and
 each records a path. On 2026-12-08, after a preview prune, they said: 170 of 170 catalog rows
@@ -287,10 +291,58 @@ djset library verify --mark-missing   # stamp missing_at / missing_since (never 
 * **A restored file clears its own stamp.** If the same bytes land back on the same path, the
   stamp is now false and would hide a healthy file from every read that trusts it, so `fetch`
   clears it on write and `scan` clears it on sight.
+* **Provenance, stated because the history is wrong.** `djset/library/verify.py` (429 lines), the
+  70 lines of `tests/integration/test_library.py` that exercise it, and 29 lines of
+  `djset/library/fetch.py` all landed in **`91646de`**, *"fix(effects): autopan rate is the time per
+  side, and a render enters from centre"*. The effects work in that commit is real; the library
+  module in it is not its subject — a shared working tree and one `git add -A` put them in the same
+  commit. The subject stays as it is: force-pushing a public repo to relabel history is a worse
+  trade than a wrong subject, and this line is the record instead. This section arrived separately,
+  in `38af3b9`.
 * **The sidecar is the surviving evidence.** Every missing preview on this machine kept its
   sidecar, which names the acquisition row, the iTunes track id and the preview URL — so a deleted
   cache is a re-fetch, not a loss. `djset library fetch --refetch-missing [--top N]` matches on the
   sidecar's own artist and track, not on the old filename.
+
+Measured on the live stores, 2026-12-08. At 01:43 all three stores were walked: `catalog.db` 170
+rows, 0 present; `previews-store.db` 22 rows, 0 present; `library.db` 55 rows, 55 present — 192
+rows naming deleted audio, none of them marked, exit 1. `--mark-missing` stamped all 192 and
+deleted nothing. A concurrent re-fetch then began rebuilding the cache (4 files a second from
+01:57:12), and `verify` tracked it while it happened: 107 present at 01:57:37, 169 at 01:58:14,
+`previews-store` back to 22 of 22, one row still missing, exit 1 — with **0 unmarked throughout**,
+because every file that landed cleared its own stamp on write. A store that describes deleted
+audio is a defect; a store that describes restored audio as deleted is the same defect pointing
+the other way.
+
+### One recording, four listings: identity, not preference
+
+`Sounds from the Ground — Move On` sat refused as an ambiguity through two batches. iTunes lists it
+four ways: the album `Luminal` credited to *Sounds from the Ground & Taz*, the same album credited to
+*Sounds From The Ground / Taz Alexander*, `Luminal (Remastered)`, and `Move On (feat. Taz)` on a
+2015 greatest-hits set — the last scoring 1.00 because its artist string drops the guest.
+
+The defect was **identity, not preference**. The two `Luminal` listings are one band and one
+featured vocalist spelled two ways, and `_same_recording` compared the raw credit strings, so the
+second spelling counted as a rival act. `_primary_act` strips guest credits (`&`, `/`, `,`, `feat.`,
+`ft.`, `featuring`, `with`, `vs.`) before comparing — never "and", because *Florence and the
+Machine* is one act. The row then resolves on the rule that was already there: the undecorated
+title beats `(feat. Taz)`, so the plain album listing wins and the compilation never enters the
+choice.
+
+The rule that was **measured and rejected**: prefer the original album over a compilation, or prefer
+the plainest packaging, when several listings are the same recording. Implemented and replayed
+against the 203 accepted decisions on disk, it changed which file **61** of them would download —
+and often for the worse: `I Fought the Law` → *Live At Shea Stadium*, `Baby` → *Mutantes Live*,
+`Can I Kick It?` → *Kiss Downloads: Urban Digital Selection*. Two fatal reasons. "Same act, same
+title" is not "same recording" — a live take passes that test. And a plain album name is not a proxy
+for the original master: iTunes reports the recording's release date for a later greatest-hits set
+(all four listings above said 2004-10-05, the 2015 compilation included) and `trackCount` separates
+nothing (9, 9, 9, 10), so a compilation detector would be string-matching album titles. The score
+already prefers the undecorated title; the album name stays in the sidecar so a human can overrule
+without a rule guessing for them.
+
+Replay of the fix itself: 203 sidecars, **1 decision changed** (this row, ambiguous → accepted),
+**0 accepted rows re-chosen**. Live after: `verify` reports **0 of 247 missing, exit 0**.
 
 ## Where identification actually belongs (measured, 2026-12-08)
 

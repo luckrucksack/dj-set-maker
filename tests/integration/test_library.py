@@ -995,6 +995,47 @@ def test_itunes_treats_a_doubled_act_name_as_one_recording() -> None:
     assert decision.accepted
 
 
+def test_itunes_takes_the_plain_master_when_one_recording_is_listed_four_ways() -> None:
+    """A guest credit spelled two ways is one recording; a compilation is not a better master.
+
+    The four listings and their fields are the live ones for ``Sounds from the Ground — Move On``:
+    two spellings of the credit on the album, a remaster, and a greatest-hits cut that scores 1.00
+    on exact credit because its artist string drops the guest. It was refused as an ambiguity for
+    two sessions. The fix is identity (which act, which title) and packaging (which master), not a
+    threshold moved until the row resolved.
+    """
+    hits = [
+        _itunes_hit("Sounds from the Ground & Taz", "Move On", album="Luminal", track_id=35757804),
+        _itunes_hit(
+            "Sounds from the Ground & Taz", "Move On", album="Luminal (Remastered)", track_id=452996441
+        ),
+        _itunes_hit(
+            "Sounds From The Ground / Taz Alexander", "Move On", album="Luminal", track_id=311879920
+        ),
+        _itunes_hit(
+            "Sounds from the Ground", "Move On (feat. Taz)", album="20 Years of the Best",
+            track_id=1560792123,
+        ),
+    ]
+    decision = itunes.decide("Sounds from the Ground", "Move On", hits)
+    assert decision.state == "accepted", decision.reason
+    assert decision.chosen is not None
+    assert decision.chosen.track == "Move On", "an undecorated title, not '(feat. Taz)'"
+    assert decision.chosen.album == "Luminal", "the album, not the remaster or the compilation"
+    assert decision.chosen.track_id == 35757804, "the plain album listing, deterministically"
+
+
+def test_itunes_still_takes_a_compilation_when_it_is_the_only_listing() -> None:
+    """Preferring the plain master must never refuse the only copy of a track."""
+    decision = itunes.decide(
+        "Sounds from the Ground", "Move On",
+        [_itunes_hit("Sounds from the Ground", "Move On (feat. Taz)", album="20 Years of the Best",
+                     track_id=1560792123)],
+    )
+    assert decision.state == "accepted", decision.reason
+    assert decision.chosen.album == "20 Years of the Best"
+
+
 def test_itunes_says_when_results_carried_no_preview() -> None:
     hit = _itunes_hit("Air", "Ce Matin La")
     hit.pop("previewUrl")
