@@ -395,6 +395,32 @@ def _build_parser() -> _DjsetArgumentParser:
     )
     lib_acquire.set_defaults(command_name="library acquire")
 
+    lib_clean = library_sub.add_parser(
+        "clean", parents=[common],
+        help="Repair wrong tags and purge unidentifiable rows from the scrobble record",
+    )
+    _lib_common(lib_clean)
+    lib_clean.add_argument(
+        "--dry-run", action="store_true",
+        help="Classify and count, write nothing",
+    )
+    lib_clean.add_argument(
+        "--lastfm-dir", default=None, metavar="DIR",
+        help="Last.fm store (default: $DJSET_LASTFM_DIR or ~/.local/share/djset/lastfm)",
+    )
+    lib_clean.set_defaults(command_name="library clean")
+
+    lib_curate = library_sub.add_parser(
+        "curate", parents=[common],
+        help="Measure and classify previews into the curation catalogue (audio optional)",
+    )
+    _lib_common(lib_curate)
+    lib_curate.add_argument(
+        "--report", default=None, metavar="PATH",
+        help="Where to write the readable report (default: <library home>/curation.md)",
+    )
+    lib_curate.set_defaults(command_name="library curate")
+
     lib_fetch = library_sub.add_parser(
         "fetch", parents=[common],
         help="Turn the acquisition list into preview audio (iTunes Search, keyless)",
@@ -1869,6 +1895,103 @@ def _named_entry(spec: str) -> Any:
     )
 
 
+def _cmd_library_clean(args: argparse.Namespace):
+    from djset.library import clean as libclean
+
+    lib = _library_paths(args)
+    source = Path(args.lastfm_dir).expanduser() if args.lastfm_dir else (
+        Path.home() / ".local/share/djset/lastfm"
+    )
+    rows = libclean.read_rows(source / "scrobbles.ndjson")
+    out_dir = lib.home / "repair"
+    if args.dry_run:
+        canonical = libclean.build_canonical(rows)
+        counts: dict[str, int] = {}
+        for row in rows:
+            decision = libclean.classify(row, canonical)
+            counts[f"{decision.action}:{decision.rule}"] = (
+                counts.get(f"{decision.action}:{decision.rule}", 0) + 1
+            )
+        report = libclean.CleanReport(rows=len(rows), by_rule=counts)
+        data = {"dry_run": True, "rows": len(rows), "by_rule": counts}
+        human = [f"clean: {len(rows):,} row(s), nothing written"]
+        for key, n in sorted(counts.items(), key=lambda kv: -kv[1]):
+            human.append(f"  {key:<32} {n:,}")
+        return 0, _SCHEMA_VERSION, data, [], [], human
+
+    report = libclean.clean(rows, out_dir, purge=True)
+    markdown = libclean.report_markdown(report)
+    (out_dir / "repair.md").write_text(markdown, encoding="utf-8")
+    data = report.as_dict()
+    human = [
+        f"clean: {report.rows:,} row(s) — {report.kept:,} clean, {report.repaired:,} repaired, "
+        f"{report.purged:,} purged, {report.spoken:,} spoken word, {report.flagged:,} flagged",
+        f"  repaired log {report.files['repaired']}",
+        f"  purge proof  {report.files.get('purge_manifest', '(dry)')}",
+        f"  your eye     {report.files['flagged']}",
+        f"  spoken word  {report.files['spoken']}",
+    ]
+    for key, n in sorted(report.by_rule.items(), key=lambda kv: -kv[1])[:12]:
+        human.append(f"  {key:<32} {n:,}")
+    return 0, _SCHEMA_VERSION, data, [], [], human
+
+
+def _cmd_library_curate(args: argparse.Namespace):
+    from djset.library import catalog
+    from djset.library import curate as libcurate
+    from djset.library import fetch as libfetch
+
+    lib = _library_paths(args)
+    directory = libfetch.previews_dir(lib)
+    measured = []
+    skipped = []
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    for sidecar in sorted(directory.glob("*.json")):
+        doc = json.loads(sidecar.read_text(encoding="utf-8"))
+        if doc.get("state") not in ("accepted", "duplicate"):
+            continue
+        acquisition = doc.get("acquisition") or {}
+        artist = str(acquisition.get("artist") or "").strip()
+        track = str(acquisition.get("track") or "").strip()
+        audio = directory / str((doc.get("file") or {}).get("name") or "")
+        if not artist or not track:
+            continue
+        if not audio.is_file():
+            skipped.append(f"{artist} — {track} (no audio: pruned)")
+            continue
+        try:
+            measured.append(
+                libcurate.measure(audio, artist=artist, track=track,
+                                  tags=doc.get("tags") or (), measured_at=stamp)
+            )
+        except Exception as exc:  # a single unreadable file must not stop the pass
+            skipped.append(f"{artist} — {track} ({type(exc).__name__})")
+
+    conn = catalog.open_catalog(lib)
+    try:
+        libcurate.store(conn, measured)
+        text = libcurate.report(conn, measured=len(measured), skipped=skipped)
+        target = Path(args.report).expanduser() if args.report else lib.home / "curation.md"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+        data = {
+            "measured": len(measured),
+            "skipped": len(skipped),
+            "report": str(target),
+            "counts": {column: dict(libcurate.counts(conn, column))
+                       for column in ("role_grade", "texture", "stereo", "function", "era")},
+        }
+    finally:
+        conn.close()
+
+    human = [f"curate: {len(measured):,} track(s) measured, {len(skipped):,} skipped",
+             f"  report       {target}"]
+    for column, buckets in data["counts"].items():
+        if buckets:
+            human.append(f"  {column:<12} " + ", ".join(f"{k} {v}" for k, v in buckets.items()))
+    return 0, _SCHEMA_VERSION, data, [], [], human
+
+
 def _cmd_library_fetch(args: argparse.Namespace):
     """Turn the acquisition list into preview audio, and report honestly on what it could not."""
     from djset.lastfm import store as lastfm_store
@@ -2082,6 +2205,10 @@ def _dispatch(
         return _cmd_library_acquire(args)
     if cmd == "library fetch":
         return _cmd_library_fetch(args)
+    if cmd == "library curate":
+        return _cmd_library_curate(args)
+    if cmd == "library clean":
+        return _cmd_library_clean(args)
     if cmd == "library credentials":
         return _cmd_library_credentials(args)
     if cmd == "lastfm sync":
