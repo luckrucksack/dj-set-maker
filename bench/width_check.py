@@ -1,0 +1,117 @@
+"""Does the ping-pong widen a narrow source? The measurement Chris asked for.
+
+A hard-panned 60s stereo mix is the worst possible source for showing a width effect: its
+channels already differ everywhere, so the side/mid ratio is near 0 dB before anything is
+applied and the pan has nothing left to add. The question is what the flavor does to a source
+that is *narrow*, where there is room to move.
+
+    python bench/width_check.py [source.m4a] [outdir]
+
+Prints correlation and side/mid before and after for each flavor, and writes level-matched
+.m4a renders so the numbers can be checked by ear. Source audio is never modified.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pyloudnorm
+
+from djset.decode import decode_audio
+from djset.effects.engine import _native_sr, render_chain
+from djset.effects.flavors import load_flavor
+
+DEFAULT_SOURCE = (
+    Path.home() / ".local/share/djset/library/previews/Martin Denny - Jungle Flower [815292b0].m4a"
+)
+DEFAULT_OUT = Path.home() / ".local/share/djset/effects/listening/width-check"
+FLAVORS = ["identity", "pingpong-lounge"]
+TARGET_LUFS = -17.0
+# The master's own ceiling is -1.0 dBTP, but AAC overshoots on decode: the first delivery put
+# one file at -0.85 dBTP, past the guarantee. -1.5 here is the *delivery* ceiling, so what
+# comes back out of the encoder is still under -1.0.
+CEILING_DB = -1.5
+SECONDS = 12.0
+
+
+def correlation(x: np.ndarray) -> float:
+    left, right = x[:, 0].astype(np.float64), x[:, 1].astype(np.float64)
+    denom = math.sqrt(float(np.dot(left, left)) * float(np.dot(right, right)))
+    return float(np.dot(left, right)) / denom if denom else 0.0
+
+
+def side_mid_db(x: np.ndarray) -> float:
+    mid = 0.5 * (x[:, 0].astype(np.float64) + x[:, 1].astype(np.float64))
+    side = 0.5 * (x[:, 0].astype(np.float64) - x[:, 1].astype(np.float64))
+    return 20.0 * math.log10(
+        max(float(np.sqrt(np.mean(side**2))), 1e-12) / max(float(np.sqrt(np.mean(mid**2))), 1e-12)
+    )
+
+
+def main() -> int:
+    source = Path(sys.argv[1]).expanduser() if len(sys.argv) > 1 else DEFAULT_SOURCE
+    out = Path(sys.argv[2]).expanduser() if len(sys.argv) > 2 else DEFAULT_OUT
+    sr = _native_sr(source)
+    audio = np.ascontiguousarray(decode_audio(source, sr, channels=2), dtype=np.float32)
+    audio = audio[: int(SECONDS * sr)]
+    out.mkdir(parents=True, exist_ok=True)
+
+    print(f"source {source.name}")
+    print(f"  {'input':24s} corr {correlation(audio):+6.3f}   side/mid {side_mid_db(audio):+6.1f} dB")
+    rows = []
+    for index, name in enumerate(FLAVORS, start=1):
+        chain = load_flavor(name).with_master(lufs=TARGET_LUFS, true_peak_db=CEILING_DB, limiter=True)
+        result = render_chain(audio, sr, chain)
+        y = result.audio
+        lufs = float(pyloudnorm.Meter(sr).integrated_loudness(y.astype(np.float64)))
+        print(
+            f"  {name:24s} corr {correlation(y):+6.3f}   side/mid {side_mid_db(y):+6.1f} dB"
+            f"   {lufs:6.2f} LUFS   GR {abs(result.report.master.limiter_gr_db):.2f} dB"
+        )
+        rows.append({
+            "flavor": name,
+            "file": f"{index:02d}-{name}.m4a",
+            "correlation": round(correlation(y), 4),
+            "side_minus_mid_db": round(side_mid_db(y), 2),
+            "lufs": round(lufs, 2),
+            "true_peak": round(float(result.report.master.true_peak_out), 2),
+            "limiter_gr_db": round(abs(result.report.master.limiter_gr_db), 2),
+        })
+        with tempfile.TemporaryDirectory(prefix="djset-width-") as scratch:
+            wav = Path(scratch) / "render.wav"
+            import soundfile
+
+            soundfile.write(wav, y, sr, subtype="FLOAT")
+            subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-i", str(wav), "-c:a", "aac", "-b:a", "192k",
+                 str(out / rows[-1]["file"])],
+                check=True,
+            )
+
+    (out / "measurements.json").write_text(
+        json.dumps(
+            {
+                "source": str(source),
+                "target_lufs": TARGET_LUFS,
+                "input": {
+                    "correlation": round(correlation(audio), 4),
+                    "side_minus_mid_db": round(side_mid_db(audio), 2),
+                },
+                "flavors": rows,
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    print(f"\nwrote {len(rows)} files + measurements.json to {out}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

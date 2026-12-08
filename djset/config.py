@@ -25,7 +25,16 @@ class Config:
         jobs: int = 1,
         sr: int = 22050,
     ) -> Config:
-        """Resolve paths from explicit overrides, environment variables, and defaults."""
+        """Resolve paths from explicit overrides, environment variables, and defaults.
+
+        The default database is the *project store*: it holds whatever was indexed into it,
+        and nothing else. On this machine that is the 55 candidate files under
+        ``~/Music/djset-candidates/``. The preview corpus in ``~/.local/share/djset/library/
+        previews/`` (172 files) is a different population and is **not** in it, so a command
+        run against the default store sees 55 tracks and answers as if that were everything.
+        Preview work points ``--db`` at its own store (W16: ``library/previews-store.db``);
+        ``djset library *`` is a third thing again, writing ``library/catalog.db``.
+        """
         if db_path is not None:
             resolved_db = Path(db_path).expanduser()
         elif env_db := os.environ.get("DJSET_DB"):

@@ -129,6 +129,28 @@ Personal data never enters this tree. One environment variable decides everythin
 Credentials come from the environment and are never stored: `DJSET_ACOUSTID_KEY`,
 `DJSET_DISCOGS_TOKEN`. A missing one is a reported `disabled`, not a silent skip.
 
+## Two databases, and the 172 files neither one sees by default
+
+The default `--db` (`~/.local/share/djset/library.db`, from `DJSET_DB`) is the **project store**.
+It indexes what was put into it and nothing else. Today that is 55 assets, every one of them under
+`~/Music/djset-candidates/`. The preview corpus — 172 files in
+`~/.local/share/djset/library/previews/` — is a separate population, and `djset analyze` against
+the default store sees 55 tracks and reports as if that were the whole collection. It is not
+lying; it is answering about a different set.
+
+Three databases live side by side, and picking the wrong one is silent:
+
+| path | written by | holds today |
+|---|---|---|
+| `~/.local/share/djset/library.db` | `djset analyze`, the engine, the MCP tools | 55 candidate assets, `attribute` evidence |
+| `~/.local/share/djset/library/previews-store.db` | the preview workstream (W16), a project store over previews | 20 assets, 453 attribute rows |
+| `~/.local/share/djset/library/catalog.db` | `djset library scan/identify/enrich/analyze` | 170 files, 172 curation rows |
+
+So: to analyse previews, point `--db` at a preview store or use the library catalog. Do not ask
+the project store about previews and conclude the previews are unanalysed — and do not run
+`djset library analyze` expecting it to fill the store the sequencer reads. They are different
+files.
+
 ## Disk arithmetic for 6,500 tracks
 
 Audio, at four minutes a track:
