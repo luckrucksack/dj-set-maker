@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import shutil
 import subprocess
 import sys
@@ -37,7 +38,13 @@ sys.path.insert(0, str(REPO))
 
 from djset.loops.propose import propose_for_track  # noqa: E402
 from djset.mashup.bedclean import clean_bed  # noqa: E402
-from djset.mashup.build import Layer, MashupSpec, build_mashup, measure  # noqa: E402
+from djset.mashup.build import (  # noqa: E402
+    Layer,
+    MashupSpec,
+    build_mashup,
+    layer_clock,
+    measure,
+)
 from djset.mashup.loopbed import (  # noqa: E402
     raw_wrap_residue,
     seam_metrics,
@@ -151,6 +158,61 @@ def load_stereo(path: Path) -> np.ndarray:
     return audio
 
 
+def best_lead_start(beats: list[float], t0: float, period: float, seconds: float) -> tuple[float | None, dict]:
+    """The bar line whose excerpt sits best on the lead's own grid, measured against that grid.
+
+    The planner enters the lead at its first downbeat. On a preview with a loose intro that beat
+    can sit tens of milliseconds off the lattice the rest of the record holds, and a constant
+    offset is the one error that does not average out: the whole vocal plays late against the bed
+    and it reads as the entry being unplaced.
+
+    The measurement therefore uses the *global* lattice (`t0 + k*period`), not a lattice fitted to
+    the excerpt itself. Fitting the excerpt to itself scores a window that is internally steady but
+    uniformly 40 ms off the grid as perfect, which is precisely the error to avoid -- an earlier
+    version of this did exactly that and the warning it was written to clear came back unchanged.
+    """
+    if len(beats) < 8:
+        return None, {"reason": "too few beats"}
+    # A better entry is not worth a shorter render. A 30 s preview asked for 27 s of lead has no
+    # spare window at all, and moving the entry into the last 12 s turns a placement fix into a
+    # truncated song. So only bar lines that leave at least the shorter of the requested length
+    # and 12 s are considered; below that the trade stops being worth it and the planner's own
+    # default entry is used, warning and all.
+    need = min(seconds, 12.0)
+    last = beats[-1]
+    cands = []
+    for i in range(0, len(beats), 4):
+        start = beats[i]
+        if last - start < need:
+            continue
+        end = min(start + seconds, last)
+        sel = [b for b in beats if start - 0.02 <= b <= end + 0.02]
+        if len(sel) < 4:
+            continue
+        k = [round((b - t0) / period) for b in sel]
+        r = np.array([b - (t0 + n * period) for b, n in zip(sel, k)])
+        cands.append({"beat": i, "start_s": round(start, 3), "beats": len(sel),
+                      "offset_ms": round(float(start - (t0 + round((start - t0) / period) * period)) * 1000, 2),
+                      "residual_ms": round(float(np.sqrt(np.mean(r**2)) * 1000.0), 2)})
+    if not cands:
+        return None, {"reason": "no bar line leaves enough material"}
+    best = min(cands, key=lambda c: c["residual_ms"])
+    first = cands[0]
+    # A constant offset does not average out, so do not merely choose the least-offset bar line:
+    # nudge the entry onto the lattice by the measured offset. The excerpt then starts a few tens
+    # of milliseconds early, which is what a DJ does with a record that will not sit, and the
+    # vocal lands on the beat instead of after it. The beat index is fractional on purpose.
+    corrected = best["beat"] - (best["offset_ms"] / 1000.0) / period
+    return max(corrected, 0.0), {
+        "chosen": best,
+        "first_downbeat": first,
+        "phase_nudge_ms": best["offset_ms"],
+        "start_beat": round(max(corrected, 0.0), 3),
+        "improvement_ms": round(first["residual_ms"] - best["residual_ms"], 2),
+        "candidates": len(cands),
+    }
+
+
 def pick_loop(track_id: str, mono_bed: np.ndarray, seconds: float,
               bars: tuple[int, ...] = (2, 4), top: int = 4) -> tuple[dict, dict]:
     """Choose the loop by measuring the tiled result, not by trusting the tool's score.
@@ -247,6 +309,37 @@ def build_one(entry: dict) -> dict:
     lead_period = float(lead_grid["period_s"])
     lead_beats = [float(b) for b in lead_grid["beats"]]
     lead_down = [float(b) for b in lead_grid.get("downbeats", [])]
+
+    # Where to enter the lead. The planner's default is the first downbeat.
+    # this searched every bar line for the best-fitting excerpt; measured on the four pairings that
+    # carried a placement warning it did not clear them (BAIA 65.6 -> 53.2 ms, FIVE-CARP 43.7 ->
+    # 35.9 ms) and it bought those few milliseconds by moving the entry into the end of a 30 s
+    # preview, cutting a 25 s render to 11 s. Placement is not worth truncation, so the search is
+    # opt-in per pairing and off by default; what remains is the honest measurement in the plan
+    # (`excerpt_residual_ms`) and the warning it drives.
+    lead_clock = layer_clock(lead_beats, lead_grid.get("bpm"))
+
+    # A beat grid can be stored at half or double the tempo the record actually plays, and the
+    # analyser's own bpm is the tiebreak: St. Thomas' grid came back at 209.12 against a measured
+    # 104.56, exactly one octave apart. Left alone, every grid beat becomes a rendered beat and the
+    # render covers half the musical time -- 12.6 s instead of 25 s, with the vocal at half speed.
+    # Fold the grid to the measured tempo before anything is placed against it.
+    octaves = round(math.log2(lead_clock.bpm / float(entry["lead_bpm"])))
+    if abs(octaves) >= 1:
+        step = 2 ** abs(octaves)
+        lead_beats = lead_beats[::step]
+        lead_down = lead_down[::step] if lead_down else lead_down
+        lead_period = 60.0 / (float(entry["lead_bpm"]) if octaves > 0 else lead_clock.bpm / step)
+        lead_grid = {**lead_grid, "period_s": lead_period, "bpm": 60.0 / lead_period}
+        lead_clock = layer_clock(lead_beats, lead_grid["bpm"])
+        print(f"  {code}: grid folded {octaves:+d} octave(s) to {60.0 / lead_period:.2f} BPM")
+    if entry.get("search_lead_start"):
+        lead_start_beat, start_choice = best_lead_start(
+            lead_beats, lead_clock.t0, lead_clock.period, seconds)
+    else:
+        lead_start_beat, start_choice = None, {"enabled": False}
+    if lead_start_beat is not None:
+        lead_down = lead_down or [lead_beats[int(round(lead_start_beat))]]
     loop_bpm = loop_meta["loop_bpm"]
     bed_period = 60.0 / loop_bpm
     n_beats = int(np.ceil(seconds / bed_period)) + 2
@@ -267,6 +360,7 @@ def build_one(entry: dict) -> dict:
         # search can pick the double-time lattice on sparse material -- St. Thomas came back at
         # 209 BPM against a measured 104.56 and the render was half length and twice speed.
         master_bpm=60.0 / lead_period,
+        lead_start_beat=lead_start_beat,
         seconds=seconds,
         bed_under_lead_db=entry.get("bed_under_lead_db", 3.0),
         target_lufs=-13.0,
@@ -292,6 +386,7 @@ def build_one(entry: dict) -> dict:
         "measured": m, "sha256": h1, "deterministic": h1 == h2,
         "wheel_distance": entry["wheel_distance"], "bpm_cents": entry["bpm_cents"],
         "master_bpm": plan.get("master_bpm"),
+        "lead_start_search": start_choice,
     })
     (OUT / f"{code}.plan.json").write_text(json.dumps(plan, indent=2))
     return plan
@@ -306,7 +401,10 @@ def main() -> int:
 
     entries = json.loads(Path(args.spec).read_text())
     if args.only:
-        entries = [e for e in entries if e["code"] == args.only]
+        want = {c.strip() for c in args.only.split(",") if c.strip()}
+        entries = [e for e in entries if e["code"] in want]
+        if not entries:
+            raise SystemExit(f"no entry matches {args.only!r}")
     names = sorted({e["lead"] for e in entries} | {e["bed"] for e in entries})
     print(f"{len(entries)} pairings, {len(names)} previews")
     ids = ensure_analysed(names)
@@ -322,7 +420,14 @@ def main() -> int:
         mm = plan["measured"]
         print(f"{plan['code']:16s} {mm['lufs']:6.2f} LUFS  {mm['true_peak_db']:5.2f} dBTP  "
               f"seam {plan['loop']['seam']['click_db_max']} dB  det={plan['deterministic']}")
-    (OUT / "batch8.plan.json").write_text(json.dumps(results, indent=2))
+    prev = {}
+    if (OUT / "batch8.plan.json").exists():
+        prev = {p["code"]: p for p in json.loads((OUT / "batch8.plan.json").read_text())}
+    for plan in results:
+        prev[plan["code"]] = plan
+    order = {e["code"]: i for i, e in enumerate(json.loads(Path(args.spec).read_text()))}
+    (OUT / "batch8.plan.json").write_text(
+        json.dumps(sorted(prev.values(), key=lambda p: order.get(p["code"], 99)), indent=2))
     return 0
 
 

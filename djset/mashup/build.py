@@ -283,6 +283,26 @@ class MashupSpec:
             self.bed_ratio = (a // g, b // g)
 
 
+def excerpt_residual_ms(clock: Clock, beats: list[float], start_s: float, end_s: float) -> float:
+    """The grid residual over the beats this render actually uses.
+
+    The whole-file residual answers "is this a constant-tempo performance". That is not the same
+    question as "is this entry placed": a preview whose intro is rubato and whose body is steady
+    gets a loose whole-file number and a perfectly placed excerpt, and warning about the intro
+    when the intro was cut is a false alarm that teaches the reader to ignore the warning.
+
+    Falls back to the whole-file residual when too few beats fall in the span to fit anything.
+    """
+    if not beats:
+        return clock.residual_ms
+    sel = [float(b) for b in beats if start_s - 0.02 <= float(b) <= end_s + 0.02]
+    if len(sel) < 4:
+        return clock.residual_ms
+    idx = [round((b - clock.t0) / clock.period) for b in sel]
+    r = np.array([b - (clock.t0 + k * clock.period) for b, k in zip(sel, idx)])
+    return float(np.sqrt(np.mean(r**2)) * 1000.0)
+
+
 def placement_warning(residual_ms: float, label: str) -> str | None:
     """How sure the renderer is about *when* this lead starts, in words a plan can carry.
 
@@ -835,6 +855,15 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
 
     audio, limited = _master(mix, sr, spec.target_lufs, spec.ceiling_db)
 
+    # The lead's entry is placed to the beat the excerpt starts on. Whether that beat sits where
+    # the grid says it should is measured over the beats this render uses, not over the whole
+    # preview: the intro that gets cut cannot make the entry loose.
+    _lead_excerpt_residual = excerpt_residual_ms(
+        lead_clock, list(spec.lead.beats),
+        lead_clock.time_at_beat(lead_start),
+        lead_clock.time_at_beat(lead_start) + (n / sr) * ratio_lead,
+    )
+
     # Verify the bed before the file is written, not after it is published. A bed that does
     # not hold one tempo cannot be locked by stretching it to one; the render measures what it
     # actually produced and refuses, because the alternative is a number in a report that
@@ -886,6 +915,10 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
             "role": spec.lead.role,
             "fitted_bpm": round(lead_clock.bpm, 3),
             "fit_residual_ms": round(lead_clock.residual_ms, 2),
+            # The residual over the beats actually used. The whole-file number says whether the
+            # record is a constant-tempo performance; this one says whether *this entry* is
+            # placed, and it is the one the warning is read from.
+            "excerpt_residual_ms": round(_lead_excerpt_residual, 2),
             "db_bpm_hint": spec.lead.bpm_hint,
             "ratio": round(ratio_lead, 6),
             "cents": round(1200 * math.log2(ratio_lead), 2),
@@ -899,7 +932,7 @@ def build_mashup(spec: MashupSpec, out_path: str | Path) -> dict:
             "stereo": spec.lead.stereo,
             "width": spec.lead.width,
             "channel": spec.lead.channel,
-            "placement_warning": placement_warning(lead_clock.residual_ms, spec.lead.label),
+            "placement_warning": placement_warning(_lead_excerpt_residual, spec.lead.label),
         },
         "bed": {
             "label": spec.bed.label,
