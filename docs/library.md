@@ -262,6 +262,36 @@ djset library fetch --top 200 --dry-run  # search and decide, write nothing
 * **Nothing about length is a law.** The sidecar records `duration_s`; no schema, column or check
   assumes 30 seconds. The constraint belongs to the sources, not to the tool.
 
+## Does the store still describe audio that exists?
+
+Three SQLite files answer questions about audio — `library/catalog.db` (`file.path`),
+`library/previews-store.db` (`asset.path`) and the core store `library.db` (`asset.path`) — and
+each records a path. On 2026-12-08, after a preview prune, they said: 170 of 170 catalog rows
+missing on disk, 22 of 22 preview-store rows missing, 0 of 55 core-store rows. Nothing marked a
+row stale, so every reader got a confident answer about a corpus that had been deleted.
+
+`djset library verify` walks each store's path column, stats the file, and reports:
+
+```bash
+djset library verify              # read-only; exit 1 when anything is missing
+djset library verify --json       # the same, for machines
+djset library verify --mark-missing   # stamp missing_at / missing_since (never deletes a row)
+```
+
+* **It reports, it does not repair.** A row naming a file that is gone is evidence the file
+  existed and was analysed. Deleting it to make the count look clean is the fabrication the whole
+  project forbids; the row is stamped and kept.
+* **A prune stamps in the same breath as the unlink.** `prune_previews(conn=...)` marks the rows
+  it orphans, so on a healthy machine the detector has nothing to find. The stamp is written once
+  and never overwritten: when a file went missing is a fact about the first time it was noticed.
+* **A restored file clears its own stamp.** If the same bytes land back on the same path, the
+  stamp is now false and would hide a healthy file from every read that trusts it, so `fetch`
+  clears it on write and `scan` clears it on sight.
+* **The sidecar is the surviving evidence.** Every missing preview on this machine kept its
+  sidecar, which names the acquisition row, the iTunes track id and the preview URL — so a deleted
+  cache is a re-fetch, not a loss. `djset library fetch --refetch-missing [--top N]` matches on the
+  sidecar's own artist and track, not on the old filename.
+
 ## Where identification actually belongs (measured, 2026-12-08)
 
 AcoustID was fingerprinted against 8 real 30-second previews and matched **1**. Not a key problem,
