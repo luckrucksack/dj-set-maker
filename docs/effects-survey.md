@@ -118,7 +118,7 @@ The rack must not rebuild what is already here and already tested. Read from the
 | Beat grid with real downbeats, 55/55 recordings | `library.db`, live query | `loop-lab` needs no new analysis: it reads `beat_grid` and calls the shipped loop finder |
 
 Live query on `~/.local/share/djset/library.db`, 2026-12-08: **55 recordings, 55 assets, 55 with a
-`beat_grid` attribute.** `~/.local/share/djset/library/previews/` holds **372 files** (30 s
+`beat_grid` attribute.** `~/.local/share/djset/library/previews/` holds **376 files** (30 s
 Apple previews, `.m4a` + sidecar JSON) — the material the rack is demonstrated on.
 
 ---
@@ -191,12 +191,60 @@ and flavors that are saved, listed and reused by name.**
 The package is `djset/effects/`: `chain.py` (the chain is data), `modules.py` (eleven modules),
 `engine.py` (block-streaming rack + master bus), `flavors.py` (named presets), `__main__.py` (CLI).
 
-Measured on this machine, 2026-12-08, on `~/.local/share/djset/library/previews/` material and on
-synthetic signals in the test suite — the numbers are in `tests/unit/test_effects_*.py` and in the
-report at the end of this workstream. Every module has a test that asserts a *measurement*, not a
-smoke run: THD and harmonic content for saturation, spectral-centroid shift for EQ, stereo
-correlation for width, true peak and LUFS for the master bus, and a null test for the identity
-chain.
+### 8.1 What it measures
 
-Nothing above changes: no new dependency, no import of any GPL/AGPL package, and the only
-subprocess in the tree is still `ffmpeg`/`ffprobe`.
+`tests/unit/test_effects.py`, **53 tests**, every one asserting a number. Whole suite with it:
+**723 passed, 1 skipped** (2026-12-08).
+
+| Claim | How it is measured | Result |
+|---|---|---|
+| Saturation adds harmonics | energy at 2f–5f vs the fundamental, 1 kHz sine | 18 dB of drive is **> −30 dB THD** and **> 10 dB above** zero drive; tape's asymmetry produces a measurable 2nd harmonic |
+| EQ moves the spectrum | spectral centroid on brown noise | high shelf +9 dB raises it ×1.2, −9 dB lowers it below ×0.85; a 1 kHz peaking band moves its own bin **+9 dB** and 5 kHz by **< 1 dB** |
+| Compression holds its ratio | peak in three time windows | burst reduced by **12–20 dB** (theory: 16.6 at 8:1 over a −20 dB threshold), intro and post-release tail within **0.5 / 1.0 dB** of unity |
+| Width changes the image | stereo correlation | independent noise **\|r\| < 0.1** → width 0.4 gives **r > 0.3**, width 2.0 gives **r < −0.3**, width 0 is sample-exact mono |
+| Ping-pong is a ping-pong | per-channel RMS windows | left exceeds right by **> 4×** somewhere and the reverse elsewhere |
+| Identity is identity | null test, sample equality | `np.array_equal` — bit-exact, gain 0.00 dB, limiter off |
+| Master bus | true peak + LUFS off the rendered audio | every built-in flavor on a hot signal leaves at **≤ −1.0 dBTP**; a loudness shortfall is a warning, never a silent miss |
+| Streaming meter | against `pyloudnorm` | **0.0049 LU** apart on a real preview; **< 0.15 LU** asserted in the suite |
+| Block invariance | 1 array vs 4096-sample blocks | bit-identical for all nine streaming modules |
+| Constant memory | `ru_maxrss` in two clean processes | a 9-module chain costs **< 80 MB more** than a 1-module chain on 60 s stereo |
+
+### 8.2 Four bugs the measurements found (none of them visible in a smoke test)
+
+1. **Autopan's `depth: 0` still panned.** Depth scaled the side-fade but not the LFO excursion,
+   so the "identity" setting swept the image. Found by the null test; fixed by centring the LFO
+   on 0.5 and letting depth scale the excursion.
+2. **Bitcrush broke block invariance** whenever the sample-and-hold phase landed on zero at a
+   block boundary: the first group of the block took the *previous* block's held value. Found by
+   rendering 1000 samples in one go and in 64-sample blocks; fixed by testing `src < 0` (the
+   group started earlier) instead of `group == 0`.
+3. **Re-pitch ran the wrong way.** `resample_poly(x, 2, 1)` doubles the samples, which *halves*
+   the pitch in samples: a measured octave **down** labelled an octave up. Found by measuring the
+   fundamental; fixed to `1/factor`, which also means the turntable contract holds — pitch and
+   length move together.
+4. **A filter above Nyquist filled the rack with `inf`.** The 22.05 kHz fixture hit a filter
+   whose corner was above 11 kHz, the biquad diverged, and the export counted **874 clipped
+   samples**. Now every biquad corner is clamped to `0.45 × sr` and the substitution is reported
+   as a render warning rather than passed off as the request.
+
+### 8.3 Loop-lab, on the real library, with no analysis step
+
+`djset effects loop-lab <track_id> --bars 2 --repeat 4` reads `beat_grid` from `library.db` and
+calls the shipped loop finder. **55/55 recordings already have a grid** — no analysis run needed.
+(The attribute is named **`bpm`**, not `tempo`; a query on `tempo` returns nothing and looks like
+an empty library.)
+
+Tiling a loop leaves a discontinuity unless the window happens to be sample-continuous, so joins
+get an **8 ms equal-power crossfade**. Measured on a 2-bar loop at 109.8 BPM, four tiles:
+
+| | click at the join | verdict |
+|---|---|---|
+| raw tiling | **+3.8 dB** vs the local transient | audible |
+| 8 ms crossfade, identity chain | **−4.6 dB** | clean |
+| 8 ms crossfade, `pingpong-lounge` | **−11.2 dB** | clean |
+
+The click test is the second difference at the join against the *median* second difference in the
+10 ms around it: a join below 0 dB moves less in the treble than the material already does.
+
+Nothing above changes the decision: no new dependency, no import of any GPL/AGPL package, and the
+only subprocesses in the tree are still `ffmpeg`/`ffprobe` (and `fpcalc` for fingerprints).
