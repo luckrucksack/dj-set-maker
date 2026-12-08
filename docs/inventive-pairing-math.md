@@ -130,23 +130,45 @@ Chris, on being over-corrected: *"Just because I say something doesn't work in o
 doesn't necessarily mean that it won't work in a different situation. Don't overdo things based on
 pain."*
 
-That is a constraint on how every number above is used, and it is easy to violate while quoting real
-measurements. A verdict is evidence about **one pairing, in one configuration, at one moment**. It
-licenses a hypothesis. It does not license a rule, and the temptation is strongest exactly where the
-verdict was most emphatic.
+And on my first attempt to apply it:
 
-| a verdict licenses | a verdict does not license |
-|---|---|
-| "this pairing, this way, did not work" | "this record is bad" |
-| "smooth strings over *this* percussive bed failed" | "smooth strings do not work over beds" |
-| "the wheel split held at 12 verdicts" | "wheel distance is a gate" |
-| "four similarity measures did not separate these 16" | "similarity is not measurable" |
-| "windowed residual is not a gate" | "windowed measurement is useless" |
+> "I'm not saying that specificity is always bad. If it makes sense to be specific, be specific. If
+> something should be more general, be more general. What I'm saying is think for yourself rather
+> than just running cheap pattern matching and heuristics over things. Don't go for knee jerk
+> reactions. It's all about nuanced thinking. Put in the extra effort to think well, rather than
+> just emulating good thinking."
 
-Every "do not build" in this document is therefore scoped: it means *do not build it on this
-evidence*, and the evidence is named so the scope can be re-checked. Where a negative result is
-strong (the four similarity measures) it is strong because it is four measures against sixteen
-pairings, not because it was painful.
+Both halves matter, because the first correction has a cheap answer and I took it. **Hedging every
+claim is not rigor, it is the appearance of rigor** — and a document where nothing is ever concluded
+is as useless as one where everything is. "Scope your claims" is a heuristic, and applying a
+heuristic is the thing being objected to.
+
+So the width of a claim is not set by a rule about width. It is set by two questions, asked about
+*this* claim:
+
+1. **What is it going to do?** A number that silently filters records must be nearly certain. A
+   number that labels a render for review may be wrong most of the time and still earn its place.
+2. **What happens if it is wrong?** A bad label costs one wasted listen. A bad gate costs every
+   good pairing it silently removes, and nobody ever learns they were removed.
+
+| use of a claim | confidence it needs | our example |
+|---|---|---|
+| **gate** — removes records before Chris sees them | very high, or it must be reversible and logged | wheel distance: a 12-verdict split is *not* enough to gate on |
+| **label** — flags a render, costs a listen if wrong | low | the articulation floor: being wrong costs one labelled render |
+| **hypothesis** — a dimension under test, no decision attached | almost none, if it is recorded as one | texture-attack contrast |
+| **defect** — a claim about correctness, not taste | unconditional is correct | no clicks, no DC offset, byte-identical renders |
+
+That last row is the other half of Chris's point. **"No clicks" is stated without qualification on
+purpose** — a click is a defect in every configuration, so the general claim is the right shape of
+claim, not over-reach. Generality is not the error; using a general claim where the evidence only
+supports a narrow one is. The test is never "is this too broad?" — it is "does the evidence carry it
+at the width I am using it, for the purpose I am using it for?"
+
+The corollary is the interesting one: **a rejected pairing is often a rejected configuration, not a
+rejected record.** Slot 17's Chacksfield may work as a pad under a bed rather than as the lead; slot
+15's Hawkshaw may work at a different ratio or with ducking; Pixies were demoted to
+instrumental-beds-only for one bed type and that demotion says nothing about another. The ledger
+should record the configuration, not just the pairing, or it will teach us the wrong rule.
 
 The corollary is the interesting one: **a rejected pairing is often a rejected configuration, not a
 rejected record.** Slot 17's Chacksfield may work as a pad under a bed rather than as the lead; slot
