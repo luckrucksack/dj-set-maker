@@ -446,6 +446,26 @@ def _add_sequence_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--seed", type=int, default=7)
 
 
+#: Options that consume the next token, so the command word is not the token after them.
+_VALUE_OPTIONS: tuple[str, ...] = ("--db", "--analyzer", "--manifest")
+
+
+def _command_index(argv: list[str]) -> int | None:
+    """Index of the first token that is neither an option nor an option's value."""
+    index = 0
+    while index < len(argv):
+        token = argv[index]
+        if token == "--":
+            return index + 1 if index + 1 < len(argv) else None
+        if token.startswith("-"):
+            index += 1
+            if "=" not in token and token in _VALUE_OPTIONS:
+                index += 1  # skip the value too
+            continue
+        return index
+    return None
+
+
 def _infer_command_name(argv: list[str]) -> str:
     tokens: list[str] = []
     skip_next = False
@@ -453,7 +473,7 @@ def _infer_command_name(argv: list[str]) -> str:
         if skip_next:
             skip_next = False
             continue
-        if arg in ("--db", "--analyzer", "--manifest"):
+        if arg in _VALUE_OPTIONS:
             skip_next = True
             continue
         if arg.startswith("-"):
@@ -1767,13 +1787,15 @@ def main(argv: list[str] | None = None) -> int:
     json_mode = "--json" in raw_argv
     command_name = _infer_command_name(raw_argv)
 
-    if raw_argv and raw_argv[0] == "loops":
+    loops_index = _command_index(raw_argv)
+    if loops_index is not None and raw_argv[loops_index] == "loops":
         # Single delegation point: the finder owns its flags and prints its own envelope (or
         # human lines), so forwarding the whole tail keeps `djset loops` equal to
-        # `python -m djset.loops` with exactly one print path.
+        # `python -m djset.loops` with exactly one print path. Global options that came before
+        # the command word (`--db path loops ...`) travel with it; only the word is dropped.
         from djset.loops.__main__ import main as _loops_main
 
-        return _loops_main(raw_argv[1:])
+        return _loops_main(raw_argv[:loops_index] + raw_argv[loops_index + 1:])
 
     parser = _build_parser()
     try:

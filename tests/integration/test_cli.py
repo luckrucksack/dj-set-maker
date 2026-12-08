@@ -354,3 +354,44 @@ def test_show_json_roundtrip(
             "confidence": attr.confidence,
         }
     assert shown_cues == db_cues
+
+
+# --------------------------------------------------- global options before the loop finder
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["loops"], 0),
+        (["loops", "--all"], 0),
+        (["--db", "x.db", "loops"], 2),
+        (["--db=x.db", "loops"], 1),
+        (["--json", "loops", "--all"], 1),
+        (["scan", "some/dir"], 0),
+        (["--help"], None),
+        ([], None),
+    ],
+)
+def test_command_index_finds_the_command_word(argv: list[str], expected: int | None) -> None:
+    """`--db path loops` must find `loops`, and must not mistake a path for the command."""
+    from djset.cli import _command_index
+
+    assert _command_index(argv) == expected
+
+
+def test_a_global_option_before_loops_still_reaches_the_loop_finder(tmp_path: Path, capsys) -> None:
+    """Regression: `djset --db x loops --all` used to die in argparse with 'unrecognized arguments'."""
+    from djset.cli import main
+
+    db_path = tmp_path / "proj.db"
+    assert main(["db", "init", "--db", str(db_path)]) == 0
+    capsys.readouterr()
+
+    code = main(["--db", str(db_path), "loops", "--all"])
+    printed = capsys.readouterr()
+    text = printed.out + printed.err
+
+    assert "unrecognized arguments" not in text, text
+    # The finder's own refusal, not argparse's: the delegation happened.
+    assert "beat grid" in text or "TRACK_ID" in text, text
+    assert code != 0
