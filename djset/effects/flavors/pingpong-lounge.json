@@ -47,7 +47,7 @@
       "bpm": 100.0,
       "depth": 0.75,
       "phase": 0.0,
-      "width_keep": 0.6
+      "width_keep": 0.0
     },
     {
       "type": "width",

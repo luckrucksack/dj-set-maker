@@ -6,7 +6,10 @@ Deliverables are .m4a (AAC 192k) plus an .m3u8 in fixed order and measurements.j
 intermediates live in a scratch dir and are removed; nothing but the deliverable is left behind.
 
 Same source loop for all six so the only variable is the flavor. Every render goes through the
-master bus at -13 LUFS / -1.0 dBTP, identity included, so nothing is louder than anything else.
+master bus at -17 LUFS / -1.0 dBTP, identity included, so nothing is louder than anything else.
+-17, not -13: at -13 this brass mix needed 5-6 dB of limiting to reach the target, which is
+audible pumping and reads as "loud and flat" rather than as the flavor. At -17 the worst
+flavor costs 1.8 dB of gain reduction and all six land within 0.3 LU of each other.
 
 Distinctness is measured two ways, because neither alone answers "can he hear it":
   * spectral deviation in 1/3-octave bands vs identity  -> tone and balance
@@ -47,7 +50,7 @@ OUT = DEFAULT_OUT
 FLAVORS = ["identity", "pingpong-lounge", "exotica-bright", "tape-bed", "radio-edit", "dub-smear"]
 BARS = 2
 REPEATS = 4
-TARGET_LUFS = -13.0
+TARGET_LUFS = -17.0
 CEILING_DB = -1.0
 
 
@@ -149,7 +152,10 @@ def render_matched(name: str, tiled: np.ndarray, sr: int) -> tuple[RenderResult,
     result = render_chain(tiled, sr, chain)
     lufs = float(pyloudnorm.Meter(sr).integrated_loudness(result.audio.astype(np.float64)))
     shortfall = TARGET_LUFS - lufs
-    if abs(shortfall) > 0.15:
+    # A capped render missed the target because the ceiling would not allow more gain without
+    # squashing; asking for the shortfall again just re-caps. Report it, do not chase it.
+    capped = any("limiter cap" in w for w in result.report.warnings)
+    if abs(shortfall) > 0.15 and not capped:
         target = float(np.clip(TARGET_LUFS + shortfall, -24.0, -6.0))
         chain = load_flavor(name).with_master(lufs=target, true_peak_db=CEILING_DB, limiter=True)
         result = render_chain(tiled, sr, chain)

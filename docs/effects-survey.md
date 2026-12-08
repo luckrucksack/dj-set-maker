@@ -274,3 +274,52 @@ at two settings.
 
 Nothing above changes the decision: no new dependency, no import of any GPL/AGPL package, and the
 only subprocesses in the tree are still `ffmpeg`/`ffprobe` (and `fpcalc` for fingerprints).
+
+### 8.5 Two defects the first listening set shipped, and what they were
+
+Both were caught by reading the numbers rather than the code, and both were real.
+
+**The ping-pong narrowed the image instead of widening it.** On the demo source `identity` measured
+correlation **−0.091** and `pingpong-lounge` **+0.474** — higher correlation is more mono. The
+`width` stage was innocent: measured alone on decorrelated noise it took correlation **+0.25 → 0.02**.
+The `autopan` was the cause, and it was not wired backwards — it was doing something worse. It
+panned the *mono sum* and left the sides where they were, so on wide material the uncorrelated
+content was attenuated and the correlated content survived: it replaced the source's image with
+the module's own. `width_keep` 1.0 was that behaviour, and the flavor shipped at 0.6.
+
+`width_keep` is now a blend: **1.0** pans the mono sum (the old behaviour, still available and
+still narrowing), **0.0** pans the two channels by gain, which moves the signal and leaves the
+image alone. The flavor ships at 0.0. Measured, 8 s of the same source:
+
+| | correlation | side/mid | content correlation |
+|---|---|---|---|
+| input | +0.252 | −2.1 dB | +0.085 |
+| `width_keep` 1.0 | +0.422 | −3.8 dB | +0.524 |
+| `width_keep` 0.6 | +0.317 | −2.7 dB | +0.346 |
+| `width_keep` 0.0 | +0.165 | −1.3 dB | +0.084 |
+
+Content correlation — each channel divided by its own 100 ms envelope before correlating — is the
+honest read, because plain L/R correlation is confounded by any level modulation: attenuating one
+side reduces the uncorrelated share of what is left, so a pure gain pan *looks* narrower on the
+plain metric while having moved no content at all. On the narrow source (Martin Denny, *Jungle
+Flower*, input correlation **+0.909**, side/mid **−13.2 dB**) the flavor now takes it to
+**+0.449 / −4.2 dB**: it widens by 9 dB. `bench/width_check.py` reproduces both, and writes
+level-matched renders so the numbers can be checked by ear.
+
+The demo source could never have shown this. Green Peppers is already hard-panned 60s stereo: the
+identity render alone alternates more than 6 dB between channels on 44% of 20 ms frames, so a
+quarter-note ping-pong has nothing to add and in places cancels the pan that is already there.
+
+**The limiter was doing 5.2 dB of gain reduction to reach −13 LUFS.** At that target the loudness
+match applied **+15.15 dB** and the ceiling then took 5–6 dB back — that is squashing, and it reads
+as "loud and flat", which would have misjudged a flavor that is fine at a sane level. Two changes:
+
+* The master takes **`max_gr_db` (default 3.0)**. The gain stops at the cap and the file lands
+  short, with a warning that names the cap instead of a generic shortfall. Chasing an unreachable
+  loudness target by squashing is no longer something the bus will do silently.
+* The demo targets **−17 LUFS**, not −13. Measured on the demo loop, the worst flavor costs
+  **1.84 dB** of gain reduction at −17 (against 5.2 at −13) and all six land within **0.27 LU**.
+
+The limiter's release is 80 ms with 5 ms of lookahead, which is already a musical value; slowing it
+further would let peaks through rather than remove the pumping. The level was the problem, so the
+level is what changed.

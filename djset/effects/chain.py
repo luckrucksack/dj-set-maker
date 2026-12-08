@@ -128,7 +128,13 @@ MODULE_SPECS: dict[str, dict[str, Param]] = {
         "bpm": Param(100.0, lo=40.0, hi=220.0, unit="BPM"),
         "depth": Param(0.8, lo=0.0, hi=1.0),
         "phase": Param(0.0, lo=0.0, hi=1.0, doc="0..1 of one cycle"),
-        "width_keep": Param(0.6, lo=0.0, hi=1.0, doc="how much side signal survives the pan"),
+        "width_keep": Param(
+            0.0,
+            lo=0.0,
+            hi=1.0,
+            doc="1.0 pans the mono sum and replaces the source image; 0.0 moves the whole "
+            "stereo signal and keeps it",
+        ),
     },
     "reverb": {
         "decay_s": Param(1.2, lo=0.05, hi=8.0, unit="s"),
@@ -172,6 +178,14 @@ MODULE_SPECS: dict[str, dict[str, Param]] = {
             unit="LUFS",
             doc="null disables loudness matching (ceiling only)",
             nullable=True,
+        ),
+        "max_gr_db": Param(
+            3.0,
+            lo=0.0,
+            hi=12.0,
+            unit="dB",
+            doc="most gain reduction the limiter may do to reach the loudness target; the gain "
+            "stops short of the target instead of squashing",
         ),
         "true_peak_db": Param(-1.0, lo=-6.0, hi=-0.1, unit="dBTP"),
         "limiter": Param(True, kind="bool", doc="engage the lookahead limiter if gain would clip"),

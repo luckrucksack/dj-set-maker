@@ -172,10 +172,60 @@ def test_identity_chain_is_sample_exact():
     assert not result.report.master.limiter
 
 
-def test_autopan_at_zero_depth_is_identity():
+@pytest.mark.parametrize("width_keep", [0.0, 0.6, 1.0])
+def test_autopan_at_zero_depth_is_identity(width_keep: float):
     x = np.stack([noise(0.5, seed=1), noise(0.5, seed=2)], axis=1)
-    y = module_output("autopan", {"depth": 0.0, "width_keep": 1.0}, x)
+    y = module_output("autopan", {"depth": 0.0, "width_keep": width_keep}, x)
     assert np.allclose(y, x, atol=1e-6)
+
+
+def side_mid_db(x: np.ndarray) -> float:
+    """Side-to-mid energy in dB. The direct read on how much stereo difference survives."""
+    mid = 0.5 * (x[:, 0].astype(np.float64) + x[:, 1].astype(np.float64))
+    side = 0.5 * (x[:, 0].astype(np.float64) - x[:, 1].astype(np.float64))
+    return 20.0 * math.log10(
+        max(float(np.sqrt(np.mean(side**2))), 1e-12) / max(float(np.sqrt(np.mean(mid**2))), 1e-12)
+    )
+
+
+def test_autopan_keeps_the_image_of_a_wide_source():
+    """Panning must move the signal, not replace its image.
+
+    The first version panned the mono sum and left the sides behind, which on decorrelated
+    material (a 60s hard-panned stereo mix) *narrowed* it: correlation +0.25 -> +0.42 and the
+    side fell 1.7 dB. width_keep 0 pans the two channels by gain instead, which leaves the
+    image alone (side/mid unchanged), and width_keep 1 is the old mid/side pan, still
+    available and still narrowing. Both are pinned here so the sign cannot flip again.
+    """
+    x = np.stack([noise(4.0, seed=21), noise(4.0, seed=22)], axis=1)
+    assert correlation(x) < 0.1
+    base = side_mid_db(x)
+    kept = module_output(
+        "autopan", {"shape": "pingpong", "rate": "1/4", "bpm": 100.0, "depth": 0.75,
+                    "width_keep": 0.0}, x)
+    assert abs(side_mid_db(kept) - base) < 0.5, "a gain pan must not throw the side away"
+    assert correlation(kept) < 0.1, "a gain pan must not mono the image"
+    replaced = module_output(
+        "autopan", {"shape": "pingpong", "rate": "1/4", "bpm": 100.0, "depth": 0.75,
+                    "width_keep": 1.0}, x)
+    assert correlation(replaced) > 0.2, "width_keep 1.0 is the mid/side pan and still narrows"
+
+
+def test_autopan_turns_a_mono_source_into_a_ping_pong():
+    """On mono there is no side to preserve, so the pan has to manufacture the image: the two
+    channels must diverge and alternate. Both width_keep settings coincide here."""
+    x = stereo(noise(4.0, seed=23))
+    assert correlation(x) > 0.999
+    for width_keep in (0.0, 1.0):
+        y = module_output(
+            "autopan", {"shape": "pingpong", "rate": "1/4", "bpm": 100.0, "depth": 0.75,
+                        "width_keep": width_keep}, x)
+        assert correlation(y) < 0.8, f"mono stayed mono at width_keep {width_keep}"
+        assert side_mid_db(y) > -10.0
+        hop = SR // 50
+        frames = y[: y.shape[0] // hop * hop].astype(np.float64).reshape(-1, hop, 2)
+        env = np.sqrt(np.mean(frames**2, axis=1))
+        assert float(np.max(env[:, 0] / np.maximum(env[:, 1], 1e-9))) > 2.5, "no alternation"
 
 
 # --------------------------------------------------------------------------- EQ
@@ -449,6 +499,35 @@ def test_master_reports_a_shortfall_instead_of_hiding_it():
     assert master.lufs_out is not None
     assert master.lufs_out < -6.0 + 0.5
     assert any("shortfall" in w or "limiter" in w for w in result.report.warnings), result.report.warnings
+
+
+def test_master_stops_the_gain_rather_than_squash():
+    """A click train needs +30 dB to reach -6 LUFS; the ceiling would make the limiter squash
+    it flat. The gain has to stop at the cap instead, land short, and say which."""
+    x = np.zeros((int(2.0 * SR), 2), dtype=np.float32)
+    for start in range(0, x.shape[0], SR // 4):
+        x[start, :] = 0.99
+    result = render_chain(x, SR, make_chain({"type": "master", "lufs": -6.0, "true_peak_db": -1.0}))
+    master = result.report.master
+    assert abs(master.limiter_gr_db) <= 3.0 + 0.02, f"{master.limiter_gr_db:.2f} dB of squash"
+    assert any("limiter cap" in w for w in result.report.warnings), result.report.warnings
+    assert master.lufs_out is not None and master.lufs_out < -6.0 - 0.5
+
+
+def test_master_max_gr_db_is_a_dial():
+    """Lowering the cap trades loudness for transients, in that order and no other."""
+    x = np.zeros((int(2.0 * SR), 2), dtype=np.float32)
+    for start in range(0, x.shape[0], SR // 4):
+        x[start, :] = 0.99
+    gentle = render_chain(x, SR, make_chain(
+        {"type": "master", "lufs": -6.0, "true_peak_db": -1.0, "max_gr_db": 1.0})).report.master
+    hot = render_chain(x, SR, make_chain(
+        {"type": "master", "lufs": -6.0, "true_peak_db": -1.0, "max_gr_db": 9.0})).report.master
+    assert abs(gentle.limiter_gr_db) <= 1.0 + 0.02
+    assert abs(hot.limiter_gr_db) > abs(gentle.limiter_gr_db)
+    # The cap is what holds the gain back, so a tighter cap is a quieter file. (Integrated
+    # loudness cannot show this on a click train: the meter gates the silence between clicks.)
+    assert hot.gain_db > gentle.gain_db + 3.0
 
 
 def test_empty_and_non_finite_input_are_refused():

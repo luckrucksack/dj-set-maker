@@ -311,8 +311,24 @@ def _master(
     tp_in = true_peak_db(x, sr)
 
     gain_db = 0.0
+    capped = False
     if target is not None and lufs_in is not None:
         gain_db = float(target) - float(lufs_in)
+        # A peaky signal reaches the ceiling long before it reaches the loudness target, and the
+        # limiter then squashes whatever is left over. Chasing the number that way is how a
+        # flavour ends up "loud and flat": 6.5 dB of gain reduction on a 60s brass mix. The gain
+        # stops at the cap and the file lands short, which the report says out loud.
+        max_gr = float(params.get("max_gr_db", 3.0))
+        if params["limiter"] and max_gr >= 0.0:
+            needed = (tp_in + gain_db) - ceiling
+            if needed > max_gr + 1e-9:
+                gain_db = ceiling + max_gr - tp_in
+                capped = True
+                warnings.append(
+                    f"limiter cap: reaching {float(target):.1f} LUFS needs {needed:.1f} dB of "
+                    f"gain reduction; the gain stops at {gain_db:+.1f} dB (cap {max_gr:.1f} dB) "
+                    f"rather than squash the material"
+                )
 
     out = x
     limiter_used = False
@@ -343,7 +359,12 @@ def _master(
                 warnings.append(message)
 
     lufs_out = _lufs_of(out, sr, block_frames)
-    if target is not None and lufs_out is not None and abs(lufs_out - float(target)) > 0.5:
+    if (
+        not capped
+        and target is not None
+        and lufs_out is not None
+        and abs(lufs_out - float(target)) > 0.5
+    ):
         warnings.append(
             f"loudness shortfall: {lufs_out:.1f} LUFS against a {float(target):.1f} LUFS target "
             f"(the ceiling, not the gain, is what stopped it)"
