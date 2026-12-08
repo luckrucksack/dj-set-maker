@@ -199,3 +199,49 @@ measure — how many distinct sources are present, how often the lead drops out,
 alternate or stack, how much of each source is left intact. That produces a technique profile
 from the audio. It is a half-day of work and it beats a citation-free summary. Flag it as
 research, not a batch.
+
+## dj BC: the one practitioner in the collection who explains himself
+
+**[primary]** — `beatlessongwriting.blogspot.com`, 2013 interview. dj BC is in Chris's library
+(The Beastles, *dj BC Happy Feet*), so this is the technique of someone he actually listens to,
+not a general claim about mashups.
+
+Asked whether pairing is just matching keys and tempos:
+
+> "Those things, and also musical content, and vibe, and meaning. Really its a matter of trial
+> and error and tons of fine-tuning."
+
+Three things follow, and they are the ones that shape a batch:
+
+1. **Key and tempo are necessary, not sufficient.** The wheel and the clock produce a candidate
+   list; they do not produce a keeper. Which is why the ledger, not the scorer, is the authority.
+2. **He names the thing the tool cannot do.** "Musical content, vibe, and meaning" is exactly the
+   judgement that gets made by ear. The tool's job is to make that judgement cheap — get the
+   pairing to a listenable state in one render — not to make it for him.
+3. **On what separates a mashup from a megamix.** Asked about Giles Martin's *Love* album:
+
+   > "there is no genre clash or artist clash there. They are more like Beatles megamixes."
+
+   That is the practitioner's own definition, and it makes "unlikely cross-genre" a requirement
+   rather than a flavour: two records from the same world layered is a remix, not a mashup. A
+   batch of ten that stayed inside one genre would be ten megamixes.
+
+**[primary]** The one technique from that interview this repo already implements, by accident of
+design: asked about *Belly Movin'*, where the vocal "LET me get some action" sits on the two
+instead of the one, dj BC answered:
+
+> "That was accidental, but I liked it and kept it."
+
+Moving the lead off the downbeat changes the feel without changing the tempo, and it is the
+cheapest way to make two records stop sounding like they are playing at each other. Our builder
+does it deliberately — `choose_phrase_offset` in `djset/mashup/build.py` maximises phrase
+collisions between lead and bed rather than defaulting to the first bar with singing in it, and
+the plan records the offset it chose (`phrase_collision.offsets_ms`). The batch plans should be
+read for that field: it is the difference between a stack and a mashup.
+
+**[practice]** Kid Koala — also in the collection — works by dragging a record against another,
+so the pitch is bent by hand rather than locked by a clock. That is the opposite discipline to
+this tool's key-lock, and it is worth remembering as a *deliberate* alternative: a slow drift
+between lead and bed reads as performed rather than broken, but only when it is the point. It is
+not the default, and it is not an excuse for a bed that will not lock.
+
