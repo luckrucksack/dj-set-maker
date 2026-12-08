@@ -142,19 +142,38 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_claim
   ON claim(file_id, field, value, source);
 CREATE INDEX IF NOT EXISTS idx_claim_field ON claim(field, value);
 
-CREATE VIEW IF NOT EXISTS v_best_claim AS
+-- One row per (file, field): the claim a reader should believe. Ranked by SOURCE_RANK first —
+-- a human edit beats a fingerprint match even when it carries no confidence score — then by the
+-- source's own confidence and freshness. Joining back on ``value`` would return one row per
+-- source that happens to agree, so the winner is picked by rowid instead. Dropped first because
+-- a view is derived: re-running init must install the current definition, not keep a stale one.
+DROP VIEW IF EXISTS v_best_claim;
+CREATE VIEW v_best_claim AS
 SELECT c.* FROM claim c
-JOIN (
-  SELECT file_id, field, value,
-         ROW_NUMBER() OVER (
-           PARTITION BY file_id, field
-           ORDER BY confidence DESC, fetched_at DESC
-         ) AS rn
-  FROM claim
-) ranked ON ranked.file_id = c.file_id
-        AND ranked.field = c.field
-        AND ranked.value = c.value
-        AND ranked.rn = 1;
+WHERE c.rowid IN (
+  SELECT rowid FROM (
+    SELECT rowid,
+           ROW_NUMBER() OVER (
+             PARTITION BY file_id, field
+             ORDER BY CASE source
+                        WHEN 'manual'      THEN 0
+                        WHEN 'acoustid'    THEN 1
+                        WHEN 'musicbrainz' THEN 2
+                        WHEN 'discogs'     THEN 3
+                        WHEN 'deezer'      THEN 4
+                        WHEN 'lastfm'      THEN 5
+                        WHEN 'tag'         THEN 6
+                        WHEN 'filename'    THEN 7
+                        WHEN 'analysis'    THEN 8
+                        ELSE 9
+                      END,
+                      confidence DESC,
+                      fetched_at DESC,
+                      rowid DESC
+           ) AS rn
+    FROM claim
+  ) WHERE rn = 1
+);
 
 -- ---------------------------------------------------------------------------
 -- Identity: which recording this file is, and how sure we are.

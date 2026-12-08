@@ -161,26 +161,54 @@ lives on the external drive and `place --link` points the canonical tree at the 
 `catalog.db` is WAL mode; the reported size includes the `-wal` file. A checkpoint after a big run
 folds it back in.
 
-## The verification gate — and the collection that is not there
+## The acquisition list — and the collection that is not there
 
 **There is no collection to scan.** The MP3 library was destroyed about fifteen years ago; nothing
-was backed up. That fact changes what this gate is for but not what it measures.
+was backed up. What survives is Chris's own listening history — **44,036 scrobbles, 6,506 distinct
+artist+track pairs, 2,465 artists, 221 loved tracks** in `~/.local/share/djset/lastfm/` (see
+`docs/lastfm.md`; personal data, never in this tree). Because the files are gone, that history is
+not a coverage check on an existing library. **It is the acquisition list**, ranked by what he
+actually listened to, and it is the primary deliverable of this subsystem.
 
-Chris's own listening history survives: **44,036 scrobbles, 6,506 distinct artist+track pairs, 2,465
-artists** in `~/.local/share/djset/lastfm/scrobbles.ndjson` (see `docs/lastfm.md`; personal data, not
-in this tree). Because the files are gone, that inventory is no longer a coverage check on an
-existing library — **it is the acquisition list**, ranked by what he actually listened to.
+`djset library acquire` regenerates it from the store, so it is a command and not a one-off script:
 
-So the gate runs the other way round. Once material starts arriving (rebuilt, re-bought, thirty-
-second previews in the meantime):
+```
+djset library acquire [--home DIR] [--top 200] [--include-owned] [--lastfm-dir DIR] [--json]
+```
 
-1. **Coverage** — of the 6,506 pairs, how many resolve to a file in the catalog? The unmatched ones
-   are the shopping list, not a defect.
-2. **Agreement** — where a file resolved, does the resolved artist+track match a scrobbled pair
-   case-insensitively? A file the fingerprint calls *X* while Chris has only ever scrobbled *Y* is
-   worth a look before it is trusted.
-3. **The delta list is the deliverable.** Unmatched scrobbles name what to acquire; unmatched files
-   name what identification got wrong.
+It writes two files into the library home (`~/.local/share/djset/library/`, never the repository),
+both mode `0600`:
+
+| file | for | columns |
+|---|---|---|
+| `acquisition.md` | reading | ranked tables, "the first 200 to acquire", then the full list |
+| `acquisition.csv` | everything else | `artist, track, plays, loved, first_played, last_played, dated/undated` |
+
+### The dates are two different things
+
+29,248 of the 44,036 plays carry `uts` values of **1..29248** — a bulk import that numbered its rows
+instead of timestamping them. Those plays are real listens and they are counted; their timestamps are
+not dates and are never read as one. Only the 14,788 plays dated **2008-09-06 → 2015-11-11** (UTC)
+can say when something was played. So:
+
+* `plays` counts every play, dated or not.
+* `first_played` / `last_played` come from the dated subset alone.
+* `dated/undated` is `dated`, `undated` (no dated play at all — no invented date, no 1970) or
+  `mixed` (some plays dated; the dates shown come only from those).
+* Nothing is ranked by recency. The order is **loved first, then play count**, then artist and
+  track as a tiebreak, so the same store always produces the same list.
+
+`DATED_FLOOR = 1_000_000_000` (2001-09-09) is where the two blocks split. Tests pin both halves:
+undated plays must count and must never contribute a date, and two builds of the same input must be
+equal — a shopping list that reshuffles is a list you cannot work through.
+
+### The gate, in the right direction
+
+1. **Unmatched scrobbles are what to acquire.** `acquire` drops pairs the catalog already resolves
+   (`v_best_claim` artist+title, matched case- and spacing-insensitively); the count it dropped is
+   in the header. With an empty catalog that is zero, which is the truth today.
+2. **Unmatched files are what identification got wrong.** A track on disk that was never scrobbled
+   is either new material or a fingerprint match worth checking — not a gap in the library.
 
 This is the same principle as the A/B ledger: a number with a source, not an adjective.
 

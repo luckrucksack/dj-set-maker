@@ -362,6 +362,25 @@ def _build_parser() -> _DjsetArgumentParser:
     lib_enrich.add_argument("--offline", action="store_true")
     lib_enrich.set_defaults(command_name="library enrich")
 
+    lib_acquire = library_sub.add_parser(
+        "acquire", parents=[common],
+        help="What to go and get: scrobbles ranked by plays, loved first, minus what is on disk",
+    )
+    _lib_common(lib_acquire)
+    lib_acquire.add_argument(
+        "--top", type=int, default=200, metavar="N",
+        help="Rows in the 'acquire these first' section (default 200)",
+    )
+    lib_acquire.add_argument(
+        "--include-owned", action="store_true",
+        help="Keep pairs the catalog already resolves instead of excluding them",
+    )
+    lib_acquire.add_argument(
+        "--lastfm-dir", default=None, metavar="DIR",
+        help="Last.fm store (default: $DJSET_LASTFM_DIR or ~/.local/share/djset/lastfm)",
+    )
+    lib_acquire.set_defaults(command_name="library acquire")
+
     lib_analyze = library_sub.add_parser(
         "analyze", parents=[common], help="BPM, key, loudness, DR, onset profile, from local audio"
     )
@@ -1389,13 +1408,13 @@ def _library_open(args: argparse.Namespace):
     return catalog.open_catalog(lib), lib
 
 
-def _library_http(lib, *, offline: bool):
-    """A polite client, or None when the run is offline."""
+def _library_http(conn, *, offline: bool):
+    """A polite client over the catalog's own cache table, or None when the run is offline."""
     if offline:
         return None
     from djset.library.net import PoliteHTTP
 
-    return PoliteHTTP(cache_dir=lib.cache)
+    return PoliteHTTP(conn)
 
 
 def _gib(n: int | float) -> str:
@@ -1435,7 +1454,7 @@ def _cmd_library_identify(args: argparse.Namespace):
 
     conn, lib = _library_open(args)
     try:
-        http = _library_http(lib, offline=bool(args.offline))
+        http = _library_http(conn, offline=bool(args.offline))
         report = libidentify.identify(
             conn,
             http=http,
@@ -1472,7 +1491,7 @@ def _cmd_library_enrich(args: argparse.Namespace):
     sources = [part.strip() for part in str(args.sources).split(",") if part.strip()]
     conn, lib = _library_open(args)
     try:
-        http = _library_http(lib, offline=bool(args.offline))
+        http = _library_http(conn, offline=bool(args.offline))
         report = libenrich.enrich(
             conn, http=http, sources=sources, limit=args.limit, force=bool(args.force)
         )
@@ -1673,6 +1692,73 @@ def _cmd_library_status(args: argparse.Namespace):
 
 
 
+def _cmd_library_acquire(args: argparse.Namespace):
+    """The shopping list: scrobbles ranked by plays, minus what the catalog already has."""
+    from djset.lastfm import store as lastfm_store
+    from djset.lastfm.records import Scrobble
+    from djset.library import acquire as libacquire
+
+    lib = _library_paths(args)
+    lastfm_dir = Path(args.lastfm_dir).expanduser() if args.lastfm_dir else None
+    scrobbles = lastfm_store.read_scrobbles(lastfm_dir)
+    loved_doc = lastfm_store.read_loved(lastfm_dir)
+    loved = [Scrobble.from_json(raw) for raw in loved_doc.get("tracks") or []]
+
+    owned: set[tuple[str, str]] = set()
+    if lib.catalog.exists():
+        from djset.library import catalog
+
+        conn = catalog.open_catalog(lib)
+        try:
+            owned = libacquire.owned_pairs(conn)
+        finally:
+            conn.close()
+
+    entries = libacquire.build(scrobbles, loved, owned=owned)
+    matched = sum(1 for entry in entries if entry.in_library)
+    if not args.include_owned:
+        entries = [entry for entry in entries if not entry.in_library]
+
+    markdown, spreadsheet = libacquire.write(
+        entries,
+        lib,
+        top=args.top,
+        total_plays=len(scrobbles),
+        dated_plays=sum(1 for play in scrobbles if play.uts >= libacquire.DATED_FLOOR),
+        undated_plays=sum(1 for play in scrobbles if play.uts < libacquire.DATED_FLOOR),
+        loved_total=sum(1 for entry in entries if entry.loved),
+        owned_count=matched,
+    )
+
+    data = {
+        "entries": len(entries),
+        "plays": len(scrobbles),
+        "loved": sum(1 for entry in entries if entry.loved),
+        "already_in_library": matched,
+        "undated_plays": sum(1 for play in scrobbles if play.uts < libacquire.DATED_FLOOR),
+        "top": [
+            {"artist": e.artist, "track": e.track, "plays": e.plays, "loved": e.loved}
+            for e in entries[: args.top]
+        ],
+        "markdown": str(markdown),
+        "csv": str(spreadsheet),
+    }
+    human = [
+        f"acquisition list: {len(entries):,} pair(s) from {len(scrobbles):,} plays",
+        f"  loved        {data['loved']:,}",
+        f"  undated      {data['undated_plays']:,} play(s) with placeholder timestamps "
+        f"(counted, never dated)",
+        f"  in library   {matched:,} excluded" if matched and not args.include_owned
+        else f"  in library   {matched:,}",
+        f"  markdown     {markdown}",
+        f"  csv          {spreadsheet}",
+    ]
+    if entries:
+        top = entries[0]
+        human.append(f"  first up     {top.artist} — {top.track} ({top.plays} plays)")
+    return 0, _SCHEMA_VERSION, data, [], [], human
+
+
 def _dispatch(
     args: argparse.Namespace, cfg: Config
 ) -> tuple[int, int, Any, list[dict], list[dict], list[str]]:
@@ -1720,6 +1806,8 @@ def _dispatch(
         return _cmd_library_sidecar(args)
     if cmd == "library status":
         return _cmd_library_status(args)
+    if cmd == "library acquire":
+        return _cmd_library_acquire(args)
     if cmd == "lastfm sync":
         return _cmd_lastfm_sync(args, progress=not bool(getattr(args, "json", False)))
     if cmd == "lastfm status":

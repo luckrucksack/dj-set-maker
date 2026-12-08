@@ -29,8 +29,11 @@ from pathlib import Path
 import pytest
 from typing import Any, cast
 
+from djset.cli import main
+from djset.lastfm.records import Scrobble
 from djset.library import (
     acoustid,
+    acquire,
     analyze,
     catalog,
     dedupe,
@@ -646,3 +649,179 @@ def test_a_rejected_key_stops_identify_and_records_nothing(tree: Path, conn, mon
     urls = [row["url"] for row in connection.execute("SELECT url FROM net_cache")]
     assert urls, "the request should have been attempted"
     assert all(secret not in url for url in urls)
+
+
+# ------------------------------------------------------------------ the acquisition list
+
+
+def _play(artist: str, track: str, uts: int) -> Scrobble:
+    return Scrobble(uts=uts, artist=artist, track=track)
+
+
+def test_acquisition_puts_loved_first_then_plays_and_never_reshuffles() -> None:
+    """The order is loved, then play count, then a tiebreak — not recency, and not chance."""
+    scrobbles = (
+        [_play("A", "one", 10)] * 3
+        + [_play("B", "two", 1_200_000_000)] * 5
+        + [_play("C", "three", 5)] * 1
+        + [_play("D", "four", 1_300_000_000)] * 3
+    )
+    loved = [_play("C", "three", 5)]
+
+    first = acquire.build(scrobbles, loved)
+    assert [(e.artist, e.track) for e in first] == [
+        ("C", "three"),   # loved, despite one play
+        ("B", "two"),     # 5 plays
+        ("A", "one"),     # 3 plays, tie with D broken by artist
+        ("D", "four"),
+    ]
+    # Same input, same list — twice, in one process and with a fresh build.
+    assert acquire.build(scrobbles, loved) == first
+    assert acquire.build(list(reversed(scrobbles)), loved) == first
+
+
+def test_undated_plays_are_counted_and_never_produce_a_date() -> None:
+    """uts 1..29248 is a bulk import numbering rows; it must not read as 1970."""
+    mixed = acquire.build(
+        [_play("A", "x", 1), _play("A", "x", 2), _play("A", "x", 1_300_000_000)], []
+    )[0]
+    assert mixed.plays == 3
+    assert (mixed.dated_plays, mixed.undated_plays) == (1, 2)
+    assert mixed.dated == "mixed"
+    # The dates come from the one dated play, not from the placeholders.
+    assert (mixed.first_played, mixed.last_played) == ("2011-03-13", "2011-03-13")
+
+    undated_only = acquire.build([_play("B", "y", 7)], [])[0]
+    assert undated_only.plays == 1
+    assert undated_only.dated == "undated"
+    assert (undated_only.first_played, undated_only.last_played) == (None, None)
+
+    dated_only = acquire.build([_play("C", "z", 1_200_000_000)], [])[0]
+    assert dated_only.dated == "dated"
+    assert (dated_only.first_played, dated_only.last_played) == ("2008-01-10", "2008-01-10")
+
+
+def test_a_loved_track_never_scrobbled_is_still_on_the_list() -> None:
+    entries = acquire.build([_play("A", "played", 1)], [_play("B", "wanted", 1)])
+    assert [(e.artist, e.track, e.plays) for e in entries] == [("B", "wanted", 0), ("A", "played", 1)]
+
+
+def test_pairs_the_catalog_already_resolves_are_not_on_the_shopping_list(tree: Path, conn) -> None:
+    """Matching ignores case and doubled spaces — the real difference between a scrobble and a tag."""
+    connection, _lib = conn
+    scan.scan(connection, tree, jobs=2)
+    file_id = connection.execute("SELECT file_id FROM file LIMIT 1").fetchone()[0]
+    catalog.add_claim(connection, file_id=file_id, field="artist", value="Air",
+                      source="tag", fetched_at="2026-12-08T00:00:00Z")
+    catalog.add_claim(connection, file_id=file_id, field="title", value="Ce  Matin La",
+                      source="tag", fetched_at="2026-12-08T00:00:00Z")
+
+    owned = acquire.owned_pairs(connection)
+    assert owned == {("Air", "Ce  Matin La")}
+
+    entries = acquire.build(
+        [_play("air", "ce matin la", 1), _play("Other", "Song", 1)], [], owned=owned
+    )
+    by_name = {(e.artist, e.track): e.in_library for e in entries}
+    assert by_name == {("air", "ce matin la"): True, ("Other", "Song"): False}
+
+
+def test_acquisition_files_are_written_private_and_parse_back(tmp_path: Path) -> None:
+    lib = library_paths(tmp_path / "home")
+    entries = acquire.build(
+        [_play("Air", "Ce Matin La", 1_200_000_000)] * 2 + [_play("Air", "Ce Matin La", 4)],
+        [],
+    )
+    markdown, spreadsheet = acquire.write(
+        entries, lib, top=1,
+        total_plays=3, dated_plays=2, undated_plays=1, loved_total=0, owned_count=0,
+        generated="2026-12-08 00:00 UTC",
+    )
+
+    assert markdown == lib.home / "acquisition.md"
+    assert spreadsheet == lib.home / "acquisition.csv"
+    for path in (markdown, spreadsheet):
+        assert path.stat().st_mode & 0o777 == 0o600, path
+    # The library home is the test's tmp dir, never the checkout.
+    assert not str(markdown).startswith(str(Path("djset").resolve()))
+
+    header, *rows = spreadsheet.read_text().splitlines()
+    assert header == "artist,track,plays,loved,first_played,last_played,dated/undated"
+    assert rows == ["Air,Ce Matin La,3,false,2008-01-10,2008-01-10,mixed"]
+
+    text = markdown.read_text()
+    assert "undated" in text and "never" in text
+    assert "| 1 | Air | Ce Matin La | 3 |" in text
+
+
+def test_cli_acquire_regenerates_the_list_from_the_store(tmp_path: Path, capsys) -> None:
+    """End to end: the command, the store, both files. No catalog, no network."""
+    store_dir = tmp_path / "lastfm"
+    store_dir.mkdir()
+    (store_dir / "scrobbles.ndjson").write_text(
+        "\n".join(
+            json.dumps({"artist": "Air", "track": "Ce Matin La", "album": "", "uts": uts, "url": ""})
+            for uts in (1, 2, 3, 1_200_000_000)
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (store_dir / "loved.json").write_text(
+        json.dumps({"tracks": [{"artist": "Tosca", "track": "Worksong", "uts": 1_220_674_802}]}),
+        encoding="utf-8",
+    )
+
+    code = main(
+        [
+            "library", "acquire",
+            "--home", str(tmp_path / "lib"),
+            "--lastfm-dir", str(store_dir),
+            "--json",
+        ]
+    )
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    data = payload["data"]
+    assert data["plays"] == 4
+    assert data["entries"] == 2
+    assert data["loved"] == 1
+    assert data["undated_plays"] == 3
+    assert [row["artist"] for row in data["top"]] == ["Tosca", "Air"]
+
+    spreadsheet = Path(data["csv"])
+    assert spreadsheet.parent == tmp_path / "lib"
+    lines = spreadsheet.read_text().splitlines()
+    # A loved track he never scrobbled is still worth acquiring, and its loved-record uts is the
+    # date he loved it, not a play — so it gets no play date rather than a borrowed one.
+    assert lines[1] == "Tosca,Worksong,0,true,,,undated"
+    assert lines[2] == "Air,Ce Matin La,4,false,2008-01-10,2008-01-10,mixed"
+
+
+def test_best_claim_settles_by_source_rank_not_by_confidence(tree: Path, conn) -> None:
+    """The documented rule: manual > acoustid > … > filename. Confidence only breaks ties."""
+    connection, _lib = conn
+    scan.scan(connection, tree, jobs=2)
+    file_id = connection.execute("SELECT file_id FROM file LIMIT 1").fetchone()[0]
+
+    catalog.add_claim(connection, file_id=file_id, field="title", value="from deezer",
+                      source="deezer", confidence=0.99, fetched_at="2026-12-08T00:00:00Z")
+    # A human edit carries no score at all, and still wins.
+    catalog.add_claim(connection, file_id=file_id, field="title", value="from chris",
+                      source="manual", confidence=None, fetched_at="2026-12-07T00:00:00Z")
+    catalog.add_claim(connection, file_id=file_id, field="title", value="from filename",
+                      source="filename", confidence=1.0, fetched_at="2026-12-08T00:00:00Z")
+
+    rows = connection.execute(
+        "SELECT value, source FROM v_best_claim WHERE file_id = ? AND field = 'title'", (file_id,)
+    ).fetchall()
+    assert [tuple(row) for row in rows] == [("from chris", "manual")]
+
+    # Two sources that agree are still one answer, not two rows.
+    catalog.add_claim(connection, file_id=file_id, field="artist", value="Same",
+                      source="tag", confidence=0.5, fetched_at="2026-12-08T00:00:00Z")
+    catalog.add_claim(connection, file_id=file_id, field="artist", value="Same",
+                      source="deezer", confidence=0.5, fetched_at="2026-12-08T00:00:00Z")
+    rows = connection.execute(
+        "SELECT value, source FROM v_best_claim WHERE file_id = ? AND field = 'artist'", (file_id,)
+    ).fetchall()
+    assert [tuple(row) for row in rows] == [("Same", "deezer")]
