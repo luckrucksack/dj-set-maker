@@ -30,6 +30,7 @@ import pytest
 from typing import Any, cast
 
 from djset.cli import main
+from djset.errors import LibraryError
 from djset.lastfm.records import Scrobble
 from djset.library import (
     acoustid,
@@ -1161,6 +1162,36 @@ def test_a_pruned_preview_keeps_its_row_its_features_and_its_place_in_the_list(c
     ).fetchone()
     assert (stored["bpm"], stored["camelot"]) == (123.4, "8A"), "the features stay"
     assert acquire.owned_pairs(connection) == owned_before, "the list is unchanged"
+
+
+def test_a_hold_stops_a_prune_that_something_else_depends_on(conn) -> None:
+    """Another workstream reading the audio outranks the disk it costs.
+
+    A preview is disposable once its loops and metadata are durable — not while a render is
+    reading it. The hold is a file so the person emptying the directory cannot claim they did
+    not know.
+    """
+    connection, lib = conn
+    http = _fake_itunes(connection, {"walter": [_itunes_hit("Walter Wanderley", "Baia", track_id=7)]})
+    libfetch.fetch([_entry("Walter Wanderley", "Baia", plays=89)], lib, http)
+    audio = next(libfetch.previews_dir(lib).glob("*.m4a"))
+    directory = libfetch.previews_dir(lib)
+    (directory / libfetch.PRUNE_HOLD_NAME).write_text(
+        '{"held_by": "W16", "reason": "ten mashups mid-render"}', "utf-8"
+    )
+
+    with pytest.raises(LibraryError) as refused:
+        libfetch.prune_previews(lib)
+    assert "W16" in str(refused.value) and libfetch.PRUNE_HOLD_NAME in str(refused.value)
+    assert audio.exists(), "a refused prune deletes nothing"
+
+    dry = libfetch.prune_previews(lib, dry_run=True)
+    assert dry.held is not None and dry.held["held_by"] == "W16"
+    assert audio.exists(), "a dry run under a hold still deletes nothing"
+
+    (directory / libfetch.PRUNE_HOLD_NAME).unlink()
+    assert libfetch.prune_previews(lib).files == 1
+    assert not audio.exists(), "lifting the hold is what releases the audio"
 
 
 def test_prune_leaves_audio_it_cannot_account_for(conn) -> None:

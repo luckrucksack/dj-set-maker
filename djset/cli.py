@@ -2026,6 +2026,10 @@ def _cmd_library_fetch(args: argparse.Namespace):
             f"  dir          {pruned.directory}",
             "  kept: every sidecar, every catalog row, every feature, the acquisition list",
         ]
+        if pruned.held:
+            human.append(f"  held by      {pruned.held.get('held_by', 'another process')} "
+                         f"({pruned.held.get('reason', 'no reason given')}) — this is a dry run; "
+                         "a real prune would refuse")
         if pruned.unaccounted:
             human.append(f"  unaccounted  {len(pruned.unaccounted):,} audio file(s) with no sidecar "
                          "— left alone (see --json)")

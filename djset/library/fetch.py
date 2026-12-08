@@ -35,7 +35,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
-from ..errors import NetworkError
+from ..errors import LibraryError, NetworkError
 from . import catalog, itunes
 from .acquire import Entry
 from .net import PoliteHTTP
@@ -430,6 +430,31 @@ def fetch(
     return report
 
 
+PRUNE_HOLD_NAME = ".prune-hold.json"
+
+
+def prune_hold(lib: LibraryPaths) -> dict[str, Any] | None:
+    """Return the standing hold on this preview directory, if one is in force.
+
+    A preview is disposable *after* whatever needs it has finished reading it, not before, and
+    only the workstream that is reading it knows when that is. So the hold is a file rather than
+    a memory: a directory that another process depends on cannot be emptied by someone who did
+    not know they existed. Lifting it is deleting the file, which is the one act that should be
+    deliberate.
+    """
+    path = previews_dir(lib) / PRUNE_HOLD_NAME
+    if not path.is_file():
+        return None
+    try:
+        held = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        return {"path": str(path), "reason": "unreadable hold file"}
+    if not isinstance(held, dict):
+        return {"path": str(path), "reason": "unreadable hold file"}
+    held.setdefault("path", str(path))
+    return held
+
+
 @dataclass(slots=True)
 class PruneReport:
     """What a prune removed, and what it deliberately left alone."""
@@ -440,6 +465,7 @@ class PruneReport:
     unaccounted: list[str] = field(default_factory=list)
     dry_run: bool = False
     directory: str = ""
+    held: dict[str, Any] | None = None
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -449,6 +475,7 @@ class PruneReport:
             "unaccounted": self.unaccounted,
             "dry_run": self.dry_run,
             "directory": self.directory,
+            "held": self.held,
         }
 
 
@@ -465,8 +492,18 @@ def prune_previews(lib: LibraryPaths, *, dry_run: bool = False) -> PruneReport:
     registry for renders, and deleting render audio must not delete its entries.
     """
     directory = previews_dir(lib)
-    report = PruneReport(dry_run=dry_run, directory=str(directory))
+    hold = prune_hold(lib)
+    if hold is not None and not dry_run:
+        reason = hold.get("reason") or "no reason given"
+        who = hold.get("held_by") or "another process"
+        raise LibraryError(
+            f"prune refused: {who} has a hold on {directory} ({reason}). "
+            f"A preview is disposable once its loops and metadata are durable, not while "
+            f"something is still reading it. Lift the hold with: rm {hold['path']}"
+        )
+    report = PruneReport(dry_run=dry_run, directory=str(directory), held=hold)
     named: set[str] = set()
+    counted: set[str] = set()
     for sidecar in _load_sidecars(directory):
         report.sidecars += 1
         name = (sidecar.get("file") or {}).get("name")
@@ -474,8 +511,12 @@ def prune_previews(lib: LibraryPaths, *, dry_run: bool = False) -> PruneReport:
             continue
         named.add(str(name))
         target = directory / str(name)
-        if not target.is_file():
+        if not target.is_file() or str(target) in counted:
+            # Two sidecars can name one file when a row was re-decided under a new sidecar key.
+            # Counting it twice would overstate what a prune frees, and a number that is not
+            # what it says is worse than no number.
             continue
+        counted.add(str(target))
         size = target.stat().st_size
         report.files += 1
         report.bytes += size
