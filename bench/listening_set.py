@@ -42,9 +42,13 @@ from djset.loops.metrics import measure
 from djset.loops.score import Scoring, rank, sub_scores
 from djset.mix.dsp import true_peak_db
 
-PREVIEWS = Path.home() / ".local/share/djset/library/previews"
-DEFAULT_SOURCE = PREVIEWS / "Herb Alpert and the Tijuana Brass - Green Peppers [e8e47b37].m4a"
-DEFAULT_OUT = Path.home() / ".local/share/djset/effects/listening/green-peppers"
+# Rendered from a full-length candidate, never from a preview: a 30-second streaming excerpt can
+# begin mid-phrase, so the loop finder ends up aligning bars inside an already-offset window and
+# the demo opens mid-bar — which reads as the effect being rushed. The preview cache is also
+# pruned once a batch finishes, so anything rendered from it cannot be rebuilt afterwards.
+CANDIDATES = Path.home() / "Music/djset-candidates"
+DEFAULT_SOURCE = CANDIDATES / "publicimage-rise.m4a"
+DEFAULT_OUT = Path.home() / ".local/share/djset/effects/listening/rise"
 SOURCE = DEFAULT_SOURCE
 OUT = DEFAULT_OUT
 FLAVORS = ["identity", "pingpong-lounge", "exotica-bright", "tape-bed", "radio-edit", "dub-smear"]
@@ -171,6 +175,13 @@ def main() -> int:
         SOURCE = Path(sys.argv[1]).expanduser()
     if len(sys.argv) > 2:
         OUT = Path(sys.argv[2]).expanduser()
+    if not SOURCE.exists():
+        raise SystemExit(
+            f"source audio not found: {SOURCE}\n"
+            "The preview cache under ~/.local/share/djset/library/previews is pruned when a batch "
+            "finishes, so a render from it cannot be rebuilt. Pass a path to a full-length file "
+            "under ~/Music/djset-candidates/ as the first argument."
+        )
     sr = _native_sr(SOURCE)
     audio = np.ascontiguousarray(decode_audio(SOURCE, sr, channels=2), dtype=np.float32)
     mono = np.ascontiguousarray(audio.mean(axis=1, dtype=np.float32), dtype=np.float32)

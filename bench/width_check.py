@@ -27,9 +27,13 @@ from djset.decode import decode_audio
 from djset.effects.engine import _native_sr, render_chain
 from djset.effects.flavors import load_flavor
 
-DEFAULT_SOURCE = (
-    Path.home() / ".local/share/djset/library/previews/Martin Denny - Jungle Flower [815292b0].m4a"
-)
+# The point of this script is to widen a NARROW source, where the effect has room to show itself.
+# It used to rely on a specific near-mono preview; the preview cache is pruned when a batch
+# finishes, so that file no longer exists and the script could not be re-run by anyone. It now
+# folds whatever source it is given to mono, which guarantees the narrow input the test needs
+# instead of depending on a particular track surviving on disk.
+CANDIDATES = Path.home() / "Music/djset-candidates"
+DEFAULT_SOURCE = CANDIDATES / "publicimage-rise.m4a"
 DEFAULT_OUT = Path.home() / ".local/share/djset/effects/listening/width-check"
 FLAVORS = ["identity", "pingpong-lounge"]
 TARGET_LUFS = -17.0
@@ -57,12 +61,23 @@ def side_mid_db(x: np.ndarray) -> float:
 def main() -> int:
     source = Path(sys.argv[1]).expanduser() if len(sys.argv) > 1 else DEFAULT_SOURCE
     out = Path(sys.argv[2]).expanduser() if len(sys.argv) > 2 else DEFAULT_OUT
+    if not source.exists():
+        raise SystemExit(
+            f"source audio not found: {source}\n"
+            "Pass a path to a full-length file under ~/Music/djset-candidates/ as the first "
+            "argument. The preview cache is pruned when a batch finishes, so a render from it "
+            "cannot be rebuilt."
+        )
     sr = _native_sr(source)
     audio = np.ascontiguousarray(decode_audio(source, sr, channels=2), dtype=np.float32)
     audio = audio[: int(SECONDS * sr)]
+    # Fold to mono so the input is genuinely narrow: on a wide 60s stereo mix the pan has nothing
+    # to add and the measurement flatters itself.
+    mono = np.ascontiguousarray(audio.mean(axis=1, dtype=np.float32), dtype=np.float32)
+    audio = np.ascontiguousarray(np.stack([mono, mono], axis=1), dtype=np.float32)
     out.mkdir(parents=True, exist_ok=True)
 
-    print(f"source {source.name}")
+    print(f"source {source.name} (folded to mono)")
     print(f"  {'input':24s} corr {correlation(audio):+6.3f}   side/mid {side_mid_db(audio):+6.1f} dB")
     rows = []
     for index, name in enumerate(FLAVORS, start=1):
