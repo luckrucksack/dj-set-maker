@@ -546,6 +546,11 @@ licence is a model we cannot ship, whatever its SDR") it is therefore:
 The MIT-licensed alternative stays the default for anything the project ships as a dependency.
 Demucs is weaker here by 4.6 dB and that is the price of a licence the repo can inherit.
 
+**Input format, learned the hard way.** `audio-separator` opens its input through libsndfile,
+which does not recognise AAC: hand it a library preview (`.m4a`) and it fails immediately with
+`LibsndfileError: Format not recognised`, before the model loads. Decode to WAV first — that is
+what the mashup pipeline does, and every batch separation since has run on decoded WAVs.
+
 
 ---
 
