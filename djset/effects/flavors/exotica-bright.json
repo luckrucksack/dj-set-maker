@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "name": "exotica-bright",
+  "description": "EQ and space only: presence lift, tight bottom, wide but phase-safe, a hall tail. For material that is already clean.",
+  "modules": [
+    {
+      "type": "filter",
+      "mode": "highpass",
+      "freq": 45.0,
+      "q": 0.707,
+      "passes": 1
+    },
+    {
+      "type": "eq",
+      "bands": [
+        {
+          "kind": "peaking",
+          "freq": 250.0,
+          "gain_db": -2.0,
+          "q": 1.0
+        },
+        {
+          "kind": "peaking",
+          "freq": 3000.0,
+          "gain_db": 1.5,
+          "q": 0.8
+        },
+        {
+          "kind": "high_shelf",
+          "freq": 9000.0,
+          "gain_db": 1.5,
+          "q": 0.707
+        }
+      ]
+    },
+    {
+      "type": "width",
+      "width": 1.15,
+      "mono_below_hz": 200.0
+    },
+    {
+      "type": "reverb",
+      "decay_s": 1.8,
+      "predelay_ms": 20.0,
+      "wet": 0.18,
+      "tone_hz": 8000.0,
+      "size": 0.55,
+      "seed": 3
+    },
+    {
+      "type": "master",
+      "lufs": -13.0,
+      "true_peak_db": -1.0,
+      "limiter": true
+    }
+  ]
+}

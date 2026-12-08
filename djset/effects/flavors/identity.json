@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "identity",
+  "description": "No processing at all. The null test: with the master loudness match off, output must equal input sample for sample.",
+  "modules": [
+    {
+      "type": "master",
+      "lufs": null,
+      "true_peak_db": -1.0,
+      "limiter": false
+    }
+  ]
+}
