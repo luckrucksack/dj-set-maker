@@ -2,7 +2,8 @@
 -- Recording / Asset / Release, evidence-based attributes, jobs, projects, mix sets.
 -- Earlier versions are frozen next to it as schema_v2.sql / schema_v1.sql and exist only as
 -- migration sources: never edit them, never load them into a new database.
--- See SPEC-phase1.md §3 for the reasoning behind every constraint.
+-- Attribute provenance rules live in docs/provenance.md; the layer boundaries and their
+-- reasons in docs/architecture-plan.md. Every constraint below states its own reason.
 
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;

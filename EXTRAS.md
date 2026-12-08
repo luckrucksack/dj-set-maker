@@ -1,1 +1,0 @@
-Optional GPL subprocess backends (such as `keyfinder-cli` / `libKeyFinder`, GPL-3.0) may be invoked out-of-process by external integrations if installed by the user on `PATH`, but none are shipped in this repository and none are imported anywhere in `djset`.
