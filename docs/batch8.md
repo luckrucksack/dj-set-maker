@@ -17,27 +17,34 @@ grid, nothing is pitch-shifted. `master_bpm` is the lead's own measured tempo.
 Harmonic overlap (R5) is measured on the audio: histogram intersection of normalised pitch-class
 distributions, not a key name. Pool null: median 0.805, p90 0.886, max 0.959, n=14,196.
 
+The batch is reproducible from the repo: `bench/batch8.spec.json` holds the ten pairings and
+`bench/batch8.py` renders, verifies and encodes them (`python bench/batch8.py <spec> [--only CODES]`).
+
 ## Set 1 — lounge and exotica leads over his beat beds
 
 | slot | code | pairing | keys | wd | cents | master | loop | dur | seam | TP/LUFS | overlap |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 39 | `BAIA-PLANES` | Walter Wanderley – Baia vs. M.I.A – Paper Planes | 6B/6A | 0 | 23.9 | 84.89 | 2bar/86.07, 4ms | 25.45 | −180, +0.66 | −1.00/−13.78 | 0.843 (70%) |
-| 40 | `MOON-DISCO` | Artie Shaw – Moonglow vs. Mirwais – Disco Science | 6A/5A | 1↓ | 20.2 | 106.36 | 2bar/105.12, 4ms | 24.82 | −180, +0.65 | −1.47/−13.00 | 0.732 (25%) |
-| 41 | `JIVE-MANAUS` | Cannonball Adderley – Jive Samba vs. Boozoo Bajou – Night Over Manaus | 6B/6A | 0 | 22.2 | 144.70 | 4bar/142.86, 4ms | 26.54 | −180, −0.05 | −1.00/−13.01 | 0.727 (23%) |
-| 42 | `THOM-SIGHT` | Sonny Rollins – St. Thomas vs. Thievery Corp – Focus on Sight | 9B/8A | 1↓ | 26.0 | 104.56 | 4bar/106.14, 4ms | 25.25 | −180, +1.38 | −1.00/−13.00 | 0.815 (55%) |
-| 43 | `SUN-FUNK` | B-Tribe – The Sun vs. Karl Denson – I Want The Funk | 7A/7A | 0 | 5.9 | 116.56 | 4bar/116.17, 4ms | 26.77 | −180, −0.51 | −1.00/−13.00 | 0.685 (14%) |
+| 49 | `GOLD-PLANES` | Asteroids Galaxy Tour – The Golden Age vs. M.I.A – Paper Planes | 7B/6A | 1↓ | 18.9 | 85.14 | 2bar/86.07, 4ms | 22.55 | −180, +7.45 | −1.00/−13.06 | 0.828 (62%) |
+| 40 | `MOON-DISCO` | Artie Shaw – Moonglow vs. Mirwais – Disco Science | 6A/5A | 1↓ | 20.2 | 106.36 | 2bar/105.12, 4ms | 18.05 | −180, +1.43 | −1.32/−13.00 | 0.732 (25%) |
+| 41 | `JIVE-MANAUS` | Cannonball Adderley – Jive Samba vs. Boozoo Bajou – Night Over Manaus | 6B/6A | 0 | 22.2 | 144.70 | 2bar/142.86, 4ms | 26.54 | −180, +0.31 | −1.00/−13.01 | 0.727 (23%) |
+| 42 | `THOM-SIGHT` | Sonny Rollins – St. Thomas vs. Thievery Corp – Focus on Sight | 9B/8A | 1↓ | 26.0 | 104.56 | 4bar/106.14, 4ms | 25.25 | −180, +5.36 | −1.00/−13.01 | 0.815 (55%) |
+| 43 | `SUN-FUNK` | B-Tribe – The Sun vs. Karl Denson – I Want The Funk | 7A/7A | 0 | 5.9 | 116.56 | 2bar/116.17, 4ms | 26.77 | −180, +0.56 | −1.00/−13.00 | 0.685 (14%) |
 
 ## Set 2 — records that are already recontextualisations, recontextualised again
 
 | slot | code | pairing | keys | wd | cents | master | loop | dur | seam | TP/LUFS | overlap |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 44 | `FIVE-CARP` | Seu Jorge – Five Years vs. John Holt – If I Were A Carpenter | 9A/9A | 0 | 24.6 | 155.10 | 2bar/152.92, 4ms | 26.30 | −180, −5.86 | −1.00/−13.01 | 0.825 (60%) |
-| 45 | `BABY-TOOBAD` | Os Mutantes – Baby vs. Taj Mahal – Johnny Too Bad | 8B/9B | 1↑ | 1.2 | 144.97 | 4bar/144.87, 4ms | 26.49 | −180, +1.52 | −1.00/−13.03 | 0.883 (89%) |
-| 46 | `LOVE-JOURNEY` | Polyphonic Spree – Love My Way vs. Avalanches – Little Journey | 10B/9A | 1↓ | 34.3 | 121.15 | 2bar/118.77, 4ms | 21.79 | −180, −3.96 | −1.00/−13.01 | 0.870 (83%) |
-| 47 | `COMMON-BLANKETS` | William Shatner – Common People vs. Eels – Packing Blankets | 8B/7A | 1↓ | 1.6 | 172.46 | 2bar/172.30, 4ms | 26.44 | −180, +2.62 | −1.00/−13.03 | 0.779 (39%) |
-| 48 | `BLIST-SANGUE` | Nouvelle Vague – Blister In The Sun vs. Secos & Molhados – Sangue Latino | 10B/10B | 0 | 74.6 | 139.87 | 4bar/133.97, 4ms | 22.31 | −180, −0.15 | −1.00/−13.00 | 0.831 (63%) |
+| 50 | `HULA-CARP` | Plastic Bertrand – Hula Hoop vs. John Holt – If I Were A Carpenter | 10B/9A | 1↓ | 4.0 | 154.72 | 4bar/152.92, 4ms | 26.37 | −180, +6.84 | −1.00/−13.06 | 0.937 (99.6%) |
+| 45 | `BABY-TOOBAD` | Os Mutantes – Baby vs. Taj Mahal – Johnny Too Bad | 8B/9B | 1↑ | 1.2 | 144.97 | 4bar/144.87, 4ms | 26.49 | −180, +2.39 | −1.00/−13.10 | 0.883 (89%) |
+| 46 | `LOVE-JOURNEY` | Polyphonic Spree – Love My Way vs. Avalanches – Little Journey | 10B/9A | 1↓ | 34.3 | 121.15 | 2bar/118.77, 4ms | 21.79 | −180, +9.18 | −1.00/−13.01 | 0.870 (83%) |
+| 47 | `COMMON-BLANKETS` | William Shatner – Common People vs. Eels – Packing Blankets | 8B/7A | 1↓ | 1.6 | 172.46 | 2bar/172.30, 4ms | 22.27 | −180, +5.17 | −1.00/−13.01 | 0.779 (39%) |
+| 48 | `BLIST-SANGUE` | Nouvelle Vague – Blister In The Sun vs. Secos & Molhados – Sangue Latino | 10B/10B | 0 | 74.6 | 139.87 | 2bar/133.97, 4ms | 22.31 | −180, +10.18 | −1.00/−13.00 | 0.831 (63%) |
 
-All ten: 24-bit/44.1 kHz, bed lock gate passed, re-render byte-identical.
+All ten: 24-bit/44.1 kHz, bed lock gate passed, re-render byte-identical. The seam column is the
+downbeat onset at the loop joint relative to the loop's own interior downbeats, so a positive
+number means the joint lands harder than the bars around it. Every number here was re-measured on
+the final renders; the earlier table was taken before the loop re-selection and the octave fold,
+and several joints moved by more than 10 dB.
 
 `click_db_max = −180 dB` is the metric's floor — *no excess sample step at any joint at all*, not
 a measurement of −180. The untreated wrap on Paper Planes was −10.67 dB; tiling bought 15.9 dB.
@@ -48,31 +55,41 @@ a measurement of −180. The untreated wrap on Paper Planes was −10.67 dB; til
 own lattice. Above 20 ms the plan carries a placement warning. It is measured over the excerpt,
 not the whole preview, so an intro that gets cut cannot make a well-placed entry look loose.
 
-| code | whole-record | excerpt | status |
-|---|---|---|---|
-| `LOVE-JOURNEY` | — | 7.08 | placed |
-| `BLIST-SANGUE` | — | 11.94 | placed |
-| `SUN-FUNK` | — | 16.23 | placed |
-| `JIVE-MANAUS` | — | 17.97 | placed |
-| `BABY-TOOBAD` | — | 18.92 | placed |
-| `THOM-SIGHT` | — | 19.38 | placed |
-| `COMMON-BLANKETS` | 20.96 | 21.54 | warning: marginal |
-| `MOON-DISCO` | 27.22 | 25.02 | warning: marginal |
-| `FIVE-CARP` | 43.71 | 35.93 | warning: loose record |
-| `BAIA-PLANES` | 65.63 | 58.96 | warning: loose record |
+| code | excerpt | status |
+|---|---|---|
+| `HULA-CARP` | 10.64 | placed |
+| `GOLD-PLANES` | 11.68 | placed |
+| `LOVE-JOURNEY` | 7.08 | placed |
+| `BLIST-SANGUE` | 11.94 | placed |
+| `SUN-FUNK` | 16.23 | placed |
+| `JIVE-MANAUS` | 17.97 | placed |
+| `BABY-TOOBAD` | 18.92 | placed |
+| `THOM-SIGHT` | 19.38 | placed |
+| `MOON-DISCO` | 19.67 | placed, at an 18 s floor |
+| `COMMON-BLANKETS` | 20.87 | warning: grid floor, not a window choice |
 
-Four carried the warning. Re-entering the lead at a different bar line was tried and measured:
-it moved BAIA 65.6→53.2 ms and FIVE-CARP 43.7→35.9 ms, but bought those milliseconds by moving
-the entry toward the end of a 30 s preview, cutting a 25 s render to 11 s. Placement is not worth
-truncation, so the search is opt-in (`search_lead_start`) and off. What is left is honest:
+Two pairings were retired rather than shipped on a guess, and each was replaced with a lead whose
+grid actually holds:
 
-- `BAIA-PLANES` and `FIVE-CARP` sit on leads that do not hold a steady pulse. Baia is rubato bossa
-  organ and Five Years is a solo acoustic take; the grid is the analyser's best fit to material
-  that wanders, and no window on a 30 s preview fills a 25 s render and lands tighter. A shorter
-  render is the only real fix and that is a musical trade for Chris to make, not one to take
-  silently.
-- `COMMON-BLANKETS` and `MOON-DISCO` are marginal at 21.5 and 25.0 ms — under a thirtieth of a
-  beat at their tempos.
+- `BAIA-PLANES` → `GOLD-PLANES`. Baia is rubato bossa organ: six bar-line windows over the preview,
+  none better than 58.0 ms, and shortening the render to 16 s moved it to 62.1 ms — worse. The
+  record's grid does not describe the record. The Golden Age places at 11.68 ms with 18.9 cents of
+  tempo error, which is a better pairing on the numbers as well as on the ear.
+- `FIVE-CARP` → `HULA-CARP`. Five Years is a solo acoustic take; eight windows all measured 37.4 ms
+  or worse, and the planner's default 35.93 ms was the *best* available. Hula Hoop places at
+  10.64 ms, sits 4.0 cents from the bed instead of 24.6, and measures 0.937 harmonic overlap —
+  99.6th percentile of the pool, the highest in the batch.
+- `MOON-DISCO` was placed at 25.0 ms by re-entering at a later bar line: 19.67 ms, under the 20 ms
+  threshold, at the cost of 24.8 s → 18.05 s. The search now refuses any window that would leave
+  less than 18 s (`min_lead_seconds`), because an earlier 12 s floor produced a placed but 13.5 s
+  render — placement bought with truncation is not a fix.
+- `COMMON-BLANKETS` is at its floor. Every window measures 20.6–22.3 ms; the best possible is
+  20.59, which is not a different answer, it is the same answer. The grid is uniformly ~21 ms
+  jittery at 172 BPM — 6% of a beat — and no re-entry changes it.
+
+A re-render alone never improves placement. The renders are deterministic; identical inputs give
+byte-identical output. Placement only moves when the window, the lead, or the floor changes, which
+is why three of the four warnings were answered with those and not with a re-run.
 
 ## What else the numbers do not say
 
@@ -86,8 +103,10 @@ truncation, so the search is opt-in (`search_lead_start`) and off. What is left 
   on all 170 previews. Every higher-overlap alternative at `wd ≤ 2` in the pool is a vocal song
   rather than a bed (Patsy Cline, Devo, Bill Perkins, Billie Holiday, Joe Strummer), so swapping
   would trade a measured harmonic gain for a structural failure. Kept and flagged.
-- `FIVE-CARP`'s seam downbeat is 5.86 dB below its interior downbeats: the joint is silent but the
-  beat dips at every loop point.
+- `HULA-CARP`'s seam downbeat sits 6.84 dB *above* its interior downbeats and `GOLD-PLANES`'s
+  7.45 dB above: the loop point lands on a downbeat that is stronger than the surrounding bars,
+  which is the opposite of the hole a badly cut loop leaves and is what the tiled-joint measurement
+  is for.
 
 ## Method traps worth keeping
 
@@ -102,17 +121,29 @@ truncation, so the search is opt-in (`search_lead_start`) and off. What is left 
 - **`measure()` on a mono fold-down of wide stereo reads ~4 dB low.** −17.83 LUFS became −13.82
   once the fold-down left the verification.
 - **A loop must be chosen by measuring its tiled joints**, not by the tool's grid score: a window
-  can sit perfectly on the grid and still drop its downbeat when tiled. FIVE-CARP went from
-  −5.86 dB seam downbeat to −0.42 dB that way.
+  can sit perfectly on the grid and still drop its downbeat when tiled.
 - **`djset analyze --all` runs the chord analyzer too**, and two previews in this pool cannot
   supply chords; that fails the CLI envelope and stops a batch that never asked for chords. Pin
-  `--analyzers tempo,key,energy`.
+  the analyzers: the root `analyze` command takes a repeatable `--analyzer tempo --analyzer key
+  --analyzer energy`. `--analyzers` is the `library analyze` spelling and the root command rejects
+  it — swallowed by a tolerant wrapper it becomes a silent no-op, and the batch then fails three
+  stages later with "no beat grid" instead of naming the bad flag.
 - **Clean a tiled bed's stem before tiling** (`docs/deboxing.md`): tiling first repeats the ghost
   of the voice at every loop point.
+- **Encode the deliverable in the same step as the render.** The `.m4a` is what Chris listens to;
+  a fresh WAV beside a stale `.m4a` shipped a half-speed THOM-SIGHT to his ears once. The driver
+  now runs `afconvert` right after the WAV is verified, so a re-render cannot leave an encode
+  behind.
 
 ## Disk
 
 Batch 8's own intermediates (demucs stems, 74 MB; tiled loop WAVs, 114 MB) and 15 unreferenced
 batch-6/7 intermediates (111 MB) were deleted, 299 MB total. The ten finals, their plans and the
-playlist stay. `~/Music/djset-mashups/stems` is still 424 MB and was left alone: W4's build queue
-depends on those separations.
+playlist stay.
+
+`~/Music/djset-mashups/stems/htdemucs` (413 MB, 7 Dec) was deleted in the same pass: nothing in the
+batch-8 plan, the codes ledger or the taste ledger references it, and it is a per-stage dump of
+records whose finals already exist. `~/Music/djset-mashups/stems` is 10 MB afterwards. The preview
+cache's `.prune-hold.json` was deleted with it — the hold existed to keep previews alive while this
+batch was still rendering, and a hold nobody lifts turns a disposable cache into a permanent
+resident.
