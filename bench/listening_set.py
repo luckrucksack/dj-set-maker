@@ -51,7 +51,10 @@ FLAVORS = ["identity", "pingpong-lounge", "exotica-bright", "tape-bed", "radio-e
 BARS = 2
 REPEATS = 4
 TARGET_LUFS = -17.0
-CEILING_DB = -1.0
+# The master's own ceiling is -1.0 dBTP, but AAC overshoots on decode: the first delivery put
+# one file at -0.85 dBTP, past the guarantee. -1.5 here is the *delivery* ceiling, so what
+# comes back out of the encoder is still under -1.0.
+CEILING_DB = -1.5
 
 
 # ---------------------------------------------------------------- signal measures
