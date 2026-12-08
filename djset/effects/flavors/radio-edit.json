@@ -1,0 +1,43 @@
+{
+  "version": 1,
+  "name": "radio-edit",
+  "description": "Telephone band, bitcrush grit, hard compression. A deliberate lo-fi treatment, not a mistake.",
+  "modules": [
+    {
+      "type": "filter",
+      "mode": "highpass",
+      "freq": 280.0,
+      "q": 0.707,
+      "passes": 2
+    },
+    {
+      "type": "filter",
+      "mode": "lowpass",
+      "freq": 6500.0,
+      "q": 0.707,
+      "passes": 2
+    },
+    {
+      "type": "bitcrush",
+      "bits": 11,
+      "downsample": 2,
+      "mix": 0.35
+    },
+    {
+      "type": "compress",
+      "threshold_db": -22.0,
+      "ratio": 4.0,
+      "attack_ms": 6.0,
+      "release_ms": 120.0,
+      "knee_db": 4.0,
+      "makeup_db": 4.0,
+      "detector": "peak"
+    },
+    {
+      "type": "master",
+      "lufs": -13.0,
+      "true_peak_db": -1.0,
+      "limiter": true
+    }
+  ]
+}

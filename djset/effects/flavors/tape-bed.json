@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "name": "tape-bed",
+  "description": "A bed for rap: HF taken off, tape saturation, gentle glue compression, narrowed image, bass kept mono.",
+  "modules": [
+    {
+      "type": "filter",
+      "mode": "lowpass",
+      "freq": 12000.0,
+      "q": 0.707,
+      "passes": 2
+    },
+    {
+      "type": "saturate",
+      "drive_db": 7.0,
+      "mix": 0.8,
+      "mode": "tape",
+      "tone_hz": 8000.0
+    },
+    {
+      "type": "compress",
+      "threshold_db": -20.0,
+      "ratio": 2.5,
+      "attack_ms": 15.0,
+      "release_ms": 180.0,
+      "knee_db": 8.0,
+      "makeup_db": 2.0,
+      "detector": "rms"
+    },
+    {
+      "type": "width",
+      "width": 0.85,
+      "mono_below_hz": 150.0
+    },
+    {
+      "type": "master",
+      "lufs": -13.0,
+      "true_peak_db": -1.0,
+      "limiter": true
+    }
+  ]
+}

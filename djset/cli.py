@@ -264,6 +264,19 @@ def _build_parser() -> _DjsetArgumentParser:
     )
     loops_parser.set_defaults(command_name="loops")
 
+    # The effects studio does the same thing for the same reason: it owns its parser, its
+    # envelope and its flavors, so `effects` is registered for discovery and forwarded whole.
+    effects_parser = root_sub.add_parser(
+        "effects", help="Effects rack: apply chains and flavors (forwards to the djset.effects CLI)"
+    )
+    effects_parser.add_argument(
+        "effects_args",
+        nargs=argparse.REMAINDER,
+        metavar="…",
+        help="arguments passed through to the effects CLI",
+    )
+    effects_parser.set_defaults(command_name="effects")
+
     # The second pass on a bed, as a pipeline stage of its own. A bed is a render input, so the
     # stage that cleans it belongs to the committed CLI rather than to whichever driver built
     # the batch (djset.mashup.bedclean, docs/surgery.md 7).
@@ -591,7 +604,7 @@ def _infer_command_name(argv: list[str]) -> str:
             continue
         tokens.append(arg)
         if len(tokens) == 1 and tokens[0] in (
-            "scan", "analyze", "show", "sequence", "loops", "clean-bed"
+            "scan", "analyze", "show", "sequence", "loops", "clean-bed", "effects"
         ):
             return tokens[0]
         if len(tokens) == 2 and tokens[0] in (
@@ -2182,6 +2195,10 @@ def _dispatch(
         # parser and prints its own envelope, so a nested parse here would double-print. Point
         # the caller at the supported form instead of half-emulating it.
         raise UsageError("call the loop finder as: djset loops … (its flags come after the word)")
+    if cmd == "effects":
+        # Same delegation rule as `loops`: the effects CLI owns its parser and prints its own
+        # envelope, so the flag-first order is refused rather than half-emulated.
+        raise UsageError("call the effects rack as: djset effects … (its flags come after the word)")
     if cmd == "clean-bed":
         return _cmd_clean_bed(args)
     if cmd == "library scan":
@@ -2288,6 +2305,12 @@ def main(argv: list[str] | None = None) -> int:
         from djset.loops.__main__ import main as _loops_main
 
         return _loops_main(raw_argv[:loops_index] + raw_argv[loops_index + 1:])
+
+    effects_index = _command_index(raw_argv)
+    if effects_index is not None and raw_argv[effects_index] == "effects":
+        from djset.effects.__main__ import main as _effects_main
+
+        return _effects_main(raw_argv[:effects_index] + raw_argv[effects_index + 1:])
 
     parser = _build_parser()
     try:
