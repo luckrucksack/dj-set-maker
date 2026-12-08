@@ -46,14 +46,28 @@ from djset.mix.dsp import true_peak_db
 # begin mid-phrase, so the loop finder ends up aligning bars inside an already-offset window and
 # the demo opens mid-bar — which reads as the effect being rushed. The preview cache is also
 # pruned once a batch finishes, so anything rendered from it cannot be rebuilt afterwards.
+# Chosen by measuring every candidate, not by taste. Of 88 files on disk, the quietest joins
+# belong to loop-based records that are dual-mono (Tricky, Dissevelt: side/mid -224 dB), which
+# cannot show what a flavor does to a stereo image. Among genuinely stereo sources with a clean
+# join this one is the widest and the best-splicing: side/mid -2.9 dB, join -37.4 dB click and
+# -19.9 dB step, against -13.2 / -8.2 for the post-punk track this demo started on.
 CANDIDATES = Path.home() / "Music/djset-candidates"
-DEFAULT_SOURCE = CANDIDATES / "publicimage-rise.m4a"
-DEFAULT_OUT = Path.home() / ".local/share/djset/effects/listening/rise"
+DEFAULT_SOURCE = CANDIDATES / "mancini-petergunn.m4a"
+DEFAULT_OUT = Path.home() / ".local/share/djset/effects/listening/mancini-petergunn"
 SOURCE = DEFAULT_SOURCE
 OUT = DEFAULT_OUT
 FLAVORS = ["identity", "pingpong-lounge", "exotica-bright", "tape-bed", "radio-edit", "dub-smear"]
-BARS = 2
-REPEATS = 4
+# Four bars, tiled twice: one full musical phrase rather than a two-bar stutter. A 2-bar search
+# on this source picked a window 34.8 ms off the beat; a 4-bar search picks one 3.8 ms off it,
+# so the longer window is also the tighter one. Same 22 s of audio either way.
+BARS = 4
+REPEATS = 2
+# The ranking's `splice` sub-score is computed on features, not on samples, and it does not
+# predict a click: the top-ranked window here scored splice 1.00 and measured -13.2 dB at every
+# crossfade length. So the shortlist is measured and the quietest join wins, among windows that
+# still rank within this fraction of the best (a silent join on a dead window is not a win).
+SEAM_CANDIDATES = 8
+SEAM_SCORE_FLOOR = 0.60
 TARGET_LUFS = -17.0
 # The master's own ceiling is -1.0 dBTP, but AAC overshoots on decode: the first delivery put
 # one file at -0.85 dBTP, past the guarantee. -1.5 here is the *delivery* ceiling, so what
@@ -193,20 +207,42 @@ def main() -> int:
     for window in enumerate_windows(grid, feats.duration_s, [BARS]):
         m = measure(window, feats, grid, mel)
         items.append((window, m, sub_scores(m, cfg)))
-    ranking = rank(items, cfg, top=3)
+    ranking = rank(items, cfg, top=SEAM_CANDIDATES)
     if not ranking.accepted:
         raise SystemExit("no loop passed the gates")
-    window, _metrics, scored = ranking.accepted[0]
 
-    start, stop = int(round(window.start_s * sr)), int(round(window.end_s * sr))
-    segment = np.ascontiguousarray(audio[start:stop], dtype=np.float32)
-
-    # Pick the crossfade that leaves the quietest join on THIS loop, and report what was picked.
-    seam_trials = {}
-    for ms in (4.0, 8.0, 12.0, 16.0, 24.0):
-        xf = int(round(ms / 1000.0 * sr))
-        tiled_try, joins_try = _tile(segment, REPEATS, xf)
-        seam_trials[ms] = (_seam_report(tiled_try, joins_try), xf)
+    # Measure the actual join on every shortlisted window instead of trusting the proxy score.
+    floor = SEAM_SCORE_FLOOR * ranking.accepted[0][2].total
+    shortlist = []
+    for win, metrics, sc in ranking.accepted:
+        if sc.total < floor:
+            continue
+        seg = np.ascontiguousarray(
+            audio[int(round(win.start_s * sr)):int(round(win.end_s * sr))], dtype=np.float32
+        )
+        trials = {}
+        for ms in (4.0, 8.0, 12.0, 16.0, 24.0):
+            xf = int(round(ms / 1000.0 * sr))
+            tiled_try, joins_try = _tile(seg, REPEATS, xf)
+            trials[ms] = (_seam_report(tiled_try, joins_try), xf)
+        best_ms = min(trials, key=lambda k: trials[k][0]["worst_click_db"])
+        shortlist.append({
+            "start_bar": win.start_bar,
+            "start_s": round(win.start_s, 3),
+            "score": round(sc.total, 3),
+            "worst_click_db": round(trials[best_ms][0]["worst_click_db"], 1),
+            "window": win,
+            "metrics": metrics,
+            "scored": sc,
+            "segment": seg,
+            "trials": trials,
+        })
+    if not shortlist:
+        raise SystemExit("no loop passed the gates")
+    shortlist.sort(key=lambda c: c["worst_click_db"])
+    pick = shortlist[0]
+    window, _metrics, scored = pick["window"], pick["metrics"], pick["scored"]
+    segment, seam_trials = pick["segment"], pick["trials"]
     xfade_ms = min(seam_trials, key=lambda k: seam_trials[k][0]["worst_click_db"])
     seam, xfade = seam_trials[xfade_ms]
     tiled, joins = _tile(segment, REPEATS, xfade)
@@ -293,15 +329,15 @@ def main() -> int:
             "loop_off_beat_ms": round(window.off_beat_s * 1000.0, 1),
             "loop_downbeat_support": round(window.downbeat_support, 2),
             "loop_sub_scores": {k: round(v, 3) for k, v in scored.as_dict().items()},
-            "runner_up": [
+            "loop_selected_by": "quietest measured join among shortlisted windows",
+            "loop_seam_shortlist": [
                 {
-                    "start_bar": w.start_bar,
-                    "start_s": round(w.start_s, 3),
-                    "score": round(s.total, 3),
-                    "downbeat_support": round(w.downbeat_support, 2),
-                    "off_beat_ms": round(w.off_beat_s * 1000.0, 1),
+                    "start_bar": c["start_bar"],
+                    "start_s": c["start_s"],
+                    "score": c["score"],
+                    "worst_click_db": c["worst_click_db"],
                 }
-                for w, _m, s in ranking.accepted[1:]
+                for c in shortlist
             ],
             "loop_s": round(window.duration_s, 3),
             "loop_score": round(scored.total, 3),
