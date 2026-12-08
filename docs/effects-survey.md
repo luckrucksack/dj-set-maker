@@ -246,5 +246,31 @@ get an **8 ms equal-power crossfade**. Measured on a 2-bar loop at 109.8 BPM, fo
 The click test is the second difference at the join against the *median* second difference in the
 10 ms around it: a join below 0 dB moves less in the treble than the material already does.
 
+The crossfade length is not a constant: `bench/listening_set.py` tries 4/8/12/16/24 ms and keeps
+whichever leaves the quietest join on that loop. On Herb Alpert's *Green Peppers* (156.6 BPM, 2
+bars = 3.065 s) the trial measured **−4.0, −8.5, −4.4, −23.1, −13.2 dB** — 16 ms wins by 15 dB
+over 8 ms, because the loop's own attack lands exactly on the join and needs the longer blend.
+
+### 8.4 The listening set, and two things it measured
+
+`bench/listening_set.py` renders all six built-in flavors on one loop, level-matched, and writes
+`.m4a` + `.m3u8` + `measurements.json`. Two findings worth keeping:
+
+**The ceiling, not the gain, binds on peaky material.** Every flavor asked to reach −13 LUFS
+overshoots −1.0 dBTP first, so the limiter stops it and the file lands 0.1–0.4 LU short
+(identity −13.2, radio-edit −13.3). A second corrective pass gets within 0.35 LU of each other,
+which is what makes the A/B about the flavor. A loudness match that ignores the ceiling would
+just be a clipping contest.
+
+**A waveform difference says nothing about audibility.** Every EQ and filter stage rotates phase,
+so a phase-rotated copy subtracts as loudly as the signal itself (identity vs `exotica-bright`
+measured **+0.1 dB** of difference signal, which reads as "completely different" for a change of
+2 dB in the spectrum). Distinctness is measured two ways instead: 1/3-octave band deviation for
+tone, and 20 ms envelope correlation for time structure. They disagree usefully — `tape-bed` and
+`dub-smear` sit **2.6 dB** apart in broadband spectrum with centroids 1936 Hz and 1973 Hz (same
+colour), but their envelope correlation against identity is **+0.965** and **+0.542**: tape-bed
+keeps the rhythm, dub-smear destroys the attack. Same tone, different time — not the same flavor
+at two settings.
+
 Nothing above changes the decision: no new dependency, no import of any GPL/AGPL package, and the
 only subprocesses in the tree are still `ffmpeg`/`ffprobe` (and `fpcalc` for fingerprints).
