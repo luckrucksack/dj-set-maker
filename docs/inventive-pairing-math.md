@@ -873,3 +873,12 @@ rebuilds it.
 
 They read `~/Music/djset-candidates/candidates_v5.db` and
 `~/.local/share/djset/taste/ledger.jsonl` read-only and write nothing outside the scratch dir.
+
+**Neither the database nor the probe scripts survive.** On 2026-12-08 Chris ordered every sonic
+artifact except the keeper renders deleted, and both went with it: `candidates_v5.db` sat in the
+candidate scratch pile, and the `w8_probe*.py` scripts sat in a scratch directory that is pruned
+automatically. The numbers in this document are the record; the run is not reproducible as written.
+Rebuilding it means re-deriving the 96-track corpus from the preview pool in
+`~/.local/share/djset/library/previews/` and rewriting the probes from the definitions in §1–§5 —
+hours, not minutes. Do that only when a claim in here actually needs re-measuring, and when you do,
+commit the probes to `bench/` so the next purge cannot take them.
