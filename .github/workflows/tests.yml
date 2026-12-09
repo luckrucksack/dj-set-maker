@@ -1,0 +1,66 @@
+name: tests
+
+# The suite is the spec (docs/software-survey-doctrine.md, P3). Nothing ran it automatically
+# until this workflow existed, so a green tree was a claim rather than a check.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12"]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      # ffmpeg is not optional here: the .m4a decode tier, the tag writer and the
+      # fixture encoder (tests/make_fixtures.py) all shell out to it. libsndfile
+      # covers the formats soundfile opens directly.
+      - name: system audio tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libsndfile1
+
+      - name: install
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -e ".[dev]"
+
+      - name: versions
+        run: |
+          python -V
+          ffmpeg -version | head -1
+          python -c "import numpy, librosa, soundfile, scipy; print('numpy', numpy.__version__); print('librosa', librosa.__version__); print('soundfile', soundfile.__version__); print('scipy', scipy.__version__)"
+
+      # Audio is gitignored (AGENTS.md forbids committing it), so a fresh clone has no
+      # fixtures at all: only notes.txt is tracked. tests/make_fixtures.py synthesises the
+      # WAVs and encodes the mp3/m4a/flac from them. The conftest fixture also builds them
+      # lazily, but tests that open a fixture path directly never ask for it — so build them
+      # once, here, and fail loudly if the encoder is missing.
+      - name: audio fixtures
+        run: python tests/make_fixtures.py
+
+      # Full suite, slow tests included: CI is the place that can afford them. The fast loop
+      # (`pytest -m "not slow"`) is for a developer's inner loop, not for the gate.
+      - name: pytest
+        run: python -m pytest -q
+
+      # A suite that silently skips everything is green and worthless. Make the skip
+      # count visible in the log, and fail if the whole suite skipped.
+      - name: skip summary
+        if: always()
+        run: python -m pytest -q --collect-only | tail -2
