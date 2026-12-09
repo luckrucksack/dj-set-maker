@@ -302,6 +302,9 @@ def test_context_push_and_get_round_trip(store) -> None:
 
 
 def test_every_tool_is_registered_on_the_server() -> None:
+    pytest.importorskip(
+        "mcp", reason="the MCP SDK is not a declared dependency of this project yet"
+    )
     from djset.mcp.server import server
 
     tools = asyncio.run(server.list_tools())
@@ -329,6 +332,9 @@ def test_every_tool_is_registered_on_the_server() -> None:
 
 def test_tool_call_through_the_server_reaches_the_store(store, monkeypatch, tmp_path) -> None:
     """Not a mock: the tool is invoked through MCP and its answer is read back from SQLite."""
+    pytest.importorskip(
+        "mcp", reason="the MCP SDK is not a declared dependency of this project yet"
+    )
     from djset.mcp import server as server_mod
 
     # The server runs tools on its own worker thread, so it must open its own connection:

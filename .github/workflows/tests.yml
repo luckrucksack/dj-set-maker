@@ -29,11 +29,13 @@ jobs:
 
       # ffmpeg is not optional here: the .m4a decode tier, the tag writer and the
       # fixture encoder (tests/make_fixtures.py) all shell out to it. libsndfile
-      # covers the formats soundfile opens directly.
+      # covers the formats soundfile opens directly. fpcalc (libchromaprint-tools) is
+      # what `djset library identify` fingerprints with; without it those tests take a
+      # different code path and fail, so it is a test dependency, not a nicety.
       - name: system audio tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg libsndfile1
+          sudo apt-get install -y -qq ffmpeg libsndfile1 libchromaprint-tools
 
       - name: install
         run: |

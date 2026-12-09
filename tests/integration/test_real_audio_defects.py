@@ -78,6 +78,7 @@ def test_a_model_that_cannot_read_the_input_raises_instead_of_switching(
         def __call__(self, path):
             raise RuntimeError("cannot read this container")
 
+    pytest.importorskip("beat_this", reason="needs the neural beat tracker")
     import beat_this.inference as bt
 
     monkeypatch.setattr(bt, "File2Beats", Boom)
