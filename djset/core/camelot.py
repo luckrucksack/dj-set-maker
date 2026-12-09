@@ -1,14 +1,16 @@
-"""Camelot-wheel arithmetic: key parsing, distance, and what mixes with what.
+"""Camelot-wheel arithmetic: key parsing, distance, transposition, and what mixes with what.
 
-Conversions are **re-exported, not rewritten**. The originals live in ``djset/camelot.py``
-(``wheel_distance``, ``key_from_camelot``, ``camelot``, ``transpose``, ``wheel_step``) and
-this module is their future home: architecture-plan step 1b moves that file in here. Two
-copies of the wheel would drift, and the wheel is the one place in this codebase where an
-off-by-one is a *wrong key* rather than a wrong number — the kind of bug that sounds bad
-and reads fine.
+One wheel step is a perfect fifth, so ``wheel_step(code, n) == transpose(code, (7*n) % 12)``;
+the +7 position lift is +1 semitone.
 
-What is new here is the compatibility vocabulary, which did not exist anywhere before:
-``is_relative``, ``compatible_keys``, ``energy_boost_partner``.
+This module **owns** the wheel. Until 2026-12-09 it re-exported the conversions from
+``djset/camelot.py``, which made ``core/`` — the bottom of the dependency order — import a
+module above it. The implementation moved here, and ``djset/camelot.py`` is now a re-export
+shim for the call sites that predate the move; ``tests/unit/test_architecture.py`` fails if
+``core/`` imports anything from outside ``core/`` again.
+
+The compatibility vocabulary (``is_relative``, ``compatible_keys``, ``energy_boost_partner``)
+is new here and did not exist anywhere before.
 
 The wheel, stated once
 ----------------------
@@ -26,19 +28,17 @@ time. :func:`energy_boost_partner` implements that definition.
 ``djset/mix/transition.py:harmonic_relation`` labels a *different* move "energy_boost":
 the far side of the wheel (numbers summing to 12, distance 6), which is a tritone away,
 not a semitone. Two names for one concept in one codebase is a defect, not a nuance —
-but fixing it is an edit to an existing module and belongs in a later step, not in this
-additive one. Recorded here so the next reader does not "reconcile" them by guessing.
+but fixing it is an edit to an existing module and belongs in a later step. Recorded here
+so the next reader does not "reconcile" them by guessing.
 """
 
 from __future__ import annotations
 
-from djset.camelot import camelot as _camelot_from_key
-from djset.camelot import key_from_camelot, transpose, wheel_distance, wheel_step
-
 __all__ = [
-    "wheel_distance",
+    "camelot",
     "key_from_camelot",
     "camelot_from_key",
+    "wheel_distance",
     "transpose",
     "wheel_step",
     "is_relative",
@@ -50,13 +50,76 @@ __all__ = [
 _ENERGY_BOOST_STEPS = 7
 
 
-def camelot_from_key(pitch_class: int, mode: str) -> str:
-    """``(pitch_class, mode)`` -> Camelot code. Wraps ``djset.camelot.camelot``.
+def _n_b(pitch_class: int) -> int:
+    return ((7 * pitch_class + 8) % 12) or 12
 
-    Named for its direction here so a reader never has to check which way round
-    ``camelot()`` and ``key_from_camelot()`` go.
+
+def _n_a(pitch_class: int) -> int:
+    return _n_b((pitch_class + 3) % 12)
+
+
+def _parse_camelot(code: str) -> tuple[int, str]:
+    if not isinstance(code, str):
+        raise ValueError(f"Invalid Camelot code: {code!r}")
+    normalized = code.strip().upper()
+    if len(normalized) < 2 or normalized[-1] not in ("A", "B"):
+        raise ValueError(f"Invalid Camelot code: {code!r}")
+    num_str = normalized[:-1]
+    if not num_str.isdigit():
+        raise ValueError(f"Invalid Camelot code: {code!r}")
+    num = int(num_str)
+    if not 1 <= num <= 12:
+        raise ValueError(f"Invalid Camelot code: {code!r}")
+    return num, normalized[-1]
+
+
+def camelot(pitch_class: int, mode: str) -> str:
+    """Convert (pitch_class, mode) with pitch_class in 0..11 and mode in {'major', 'minor'} to Camelot code."""
+    if isinstance(pitch_class, bool) or not isinstance(pitch_class, int) or not 0 <= pitch_class <= 11:
+        raise ValueError(f"pitch_class must be an int in 0..11, got {pitch_class!r}")
+    if mode == "major":
+        return f"{_n_b(pitch_class)}B"
+    if mode == "minor":
+        return f"{_n_a(pitch_class)}A"
+    raise ValueError(f"mode must be 'major' or 'minor', got {mode!r}")
+
+
+def key_from_camelot(code: str) -> tuple[int, str]:
+    """Convert a Camelot code (e.g. '8A') back to (pitch_class, mode)."""
+    num, letter = _parse_camelot(code)
+    if letter == "B":
+        return (7 * num + 4) % 12, "major"
+    return (7 * num + 1) % 12, "minor"
+
+
+def wheel_distance(a: str, b: str) -> int:
+    """Return minimum circular wheel number distance (0..6), ignoring letter."""
+    num_a, _ = _parse_camelot(a)
+    num_b, _ = _parse_camelot(b)
+    diff = abs(num_a - num_b) % 12
+    return min(diff, 12 - diff)
+
+
+def transpose(code: str, semitones: int) -> str:
+    """Transpose a Camelot key by pitch semitones, preserving mode."""
+    pc, mode = key_from_camelot(code)
+    return camelot((pc + semitones) % 12, mode)
+
+
+def wheel_step(code: str, positions: int) -> str:
+    """Step around the Camelot wheel by wheel positions (fifths), preserving letter."""
+    num, letter = _parse_camelot(code)
+    new_num = ((num - 1 + positions) % 12) + 1
+    return f"{new_num}{letter}"
+
+
+def camelot_from_key(pitch_class: int, mode: str) -> str:
+    """``(pitch_class, mode)`` -> Camelot code. Named for its direction.
+
+    Named this way so a reader never has to check which way round ``camelot()`` and
+    ``key_from_camelot()`` go.
     """
-    return _camelot_from_key(pitch_class, mode)
+    return camelot(pitch_class, mode)
 
 
 def is_relative(a: str, b: str) -> bool:

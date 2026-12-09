@@ -12,6 +12,25 @@ from djset.config import Config
 from djset.store import db
 
 
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Put the slow lane behind a marker so the inner loop can skip it.
+
+    Measured on 2026-12-09 (``pytest --durations=30``): the suite's whole cost is real audio
+    I/O — renders, encodes, tag writes — and it lives under ``tests/integration`` and
+    ``tests/acceptance``. The six slowest single tests were 12–15 s each and all of them were
+    integration; every unit file finished in well under a second.
+
+    So the lane is drawn by directory, not by decorating forty tests one at a time. The marker
+    is a *lane*, not a verdict on a test's worth: CI runs the full suite, and the full suite is
+    the gate (``docs/software-survey-doctrine.md`` P3). ``pytest -m "not slow"`` is the loop you
+    can afford to run on every edit.
+    """
+    for item in items:
+        path = str(item.fspath)
+        if "/integration/" in path or "/acceptance/" in path:
+            item.add_marker(pytest.mark.slow)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _isolated_renders_index(tmp_path_factory: pytest.TempPathFactory):
     """Keep the machine-wide render slot registry out of the tests.

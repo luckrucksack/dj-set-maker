@@ -37,6 +37,11 @@ djset = "djset.cli:main"
 # reported pass total wrong.
 testpaths = ["tests"]
 norecursedirs = [".worktrees", ".venv", ".git", "build", "dist", "*.egg"]
+# The fast lane. `tests/conftest.py` marks integration and acceptance tests `slow` because
+# they render and encode real audio; CI runs everything, the inner loop runs `-m "not slow"`.
+markers = [
+    "slow: needs real audio I/O (render, encode, tag write); excluded from the fast loop",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["djset"]
