@@ -88,3 +88,16 @@ Each step ships green and independently reversible. Do not start step N+1 before
 ## Open architectural question
 
 `mcp/engine.py` is the teaching surface — every "why did the engine choose this?" query. Its shape is constrained by the *questions* it must answer, not by the modules it calls. Before splitting it (step 7), collect the actual question set from real use, then split along question boundaries rather than by CRUD.
+
+## How to survey this codebase
+
+For any "look over everything" request, use `docs/software-survey-doctrine.md` — it is the
+cost-ordered method (hotspots → test inventory → suite → deep instrument) with the evidence and
+the commands, and it is also the reference for the practices this plan depends on: the
+dependency-rule fitness function (step 8), the single-meter and single-mastering acceptance tests
+(steps 2–3), and the rule that a number quoted in a doc needs a command that re-derives it.
+
+A survey run on 2026-12-09 measured the tree this plan describes: `cli.py` is now 2,842 lines
+(not 1,161), `mashup/build.py` 1,090 with `_master()` still present, and
+`core/camelot.py:35-36` imports `djset.camelot`, which breaks the dependency rule stated above. The
+target shape and sequence are unchanged; the line counts above are the current ones.
