@@ -3,7 +3,13 @@
 Runs the whole MCP surface against the real library: stats -> explain -> sequence (proposal)
 -> apply -> inspect -> render -> export -> undo. Prints measured numbers, not claims.
 
-    python bench/real_proof.py [--db PATH] [--out DIR] [--length N]
+The render directory is the run's lifetime. ``ProofRun`` creates a stamped run under
+``$DJSET_PROOF_ROOT`` (default ``~/Music/djset-proofs``) and deletes it on exit — including
+when a step raises — so a proof that renders half a gigabyte cannot leave it behind. Pass
+``--keep`` to keep the renders on purpose (``djset proofs list`` then shows them, and
+``djset proofs purge`` reclaims the space).
+
+    python bench/real_proof.py [--db PATH] [--out ROOT] [--length N] [--keep]
 """
 
 from __future__ import annotations
@@ -16,6 +22,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from djset import proofs
 from djset.mcp import engine
 
 
@@ -27,11 +34,26 @@ def show(label: str, payload: dict, keep: int = 240) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", default=None)
-    ap.add_argument("--out", default="/tmp/djset-proof")
+    ap.add_argument(
+        "--out", default=None, metavar="ROOT",
+        help="Root for this run's directory (default: $DJSET_PROOF_ROOT or ~/Music/djset-proofs)",
+    )
     ap.add_argument("--length", type=int, default=None)
     ap.add_argument("--formats", default="wav24,flac24")
+    ap.add_argument(
+        "--keep", action="store_true",
+        help="Keep this run's renders on purpose instead of deleting them on exit",
+    )
     args = ap.parse_args()
 
+    with proofs.ProofRun("real-proof", keep=args.keep, root=args.out) as run:
+        if run.path is None:  # __enter__ creates it; narrowed for the type checker
+            raise RuntimeError("proof run has no directory")
+        return _run(args, run.path)
+    raise AssertionError("unreachable: the with block always returns")
+
+
+def _run(args: argparse.Namespace, out: Path) -> int:
     conn, error = engine._store_or_error(args.db)
     if error:
         print(json.dumps(error, indent=1))
@@ -91,7 +113,7 @@ def main() -> int:
     print("\n== mix.render ==")
     t2 = time.perf_counter()
     started = engine.mix_render(
-        conn, project_id, out=args.out, formats=args.formats.split(","), wait=True
+        conn, project_id, out=str(out), formats=args.formats.split(","), wait=True
     )
     if not started["ok"]:
         print(json.dumps(started, indent=1))

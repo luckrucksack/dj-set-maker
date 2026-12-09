@@ -175,6 +175,32 @@ def _build_parser() -> _DjsetArgumentParser:
     bench_report.add_argument("run_id", metavar="RUN_ID")
     bench_report.set_defaults(command_name="bench report")
 
+    # proofs ... — the bench's own litter: a ProofRun deletes itself, and these two commands
+    # are for the runs somebody chose to keep.
+    proofs_parser = root_sub.add_parser(
+        "proofs", help="Proof-run directories: list the kept ones, purge them"
+    )
+    proofs_sub = proofs_parser.add_subparsers(dest="subcommand", required=True)
+
+    proofs_list = proofs_sub.add_parser(
+        "list", parents=[common], help="Proof runs under the root, newest first"
+    )
+    proofs_list.set_defaults(command_name="proofs list")
+
+    proofs_purge = proofs_sub.add_parser(
+        "purge", parents=[common],
+        help="Delete proof runs (anything resolving outside the root is refused)",
+    )
+    proofs_purge.add_argument(
+        "--older-than-hours", type=float, default=0.0, metavar="N",
+        help="Only runs at least N hours old (default 0: every run)",
+    )
+    proofs_purge.add_argument(
+        "--dry-run", action="store_true",
+        help="Report what would be deleted and how many bytes it would free; delete nothing",
+    )
+    proofs_purge.set_defaults(command_name="proofs purge")
+
     # ---- sequence / mix --------------------------------------------------
     seq_parser = root_sub.add_parser(
         "sequence", parents=[common], help="Order a set from analysed tracks"
@@ -668,7 +694,7 @@ def _infer_command_name(argv: list[str]) -> str:
         ):
             return tokens[0]
         if len(tokens) == 2 and tokens[0] in (
-            "db", "models", "bench", "mix", "lastfm", "library"
+            "db", "models", "bench", "proofs", "mix", "lastfm", "library"
         ):
             return f"{tokens[0]} {tokens[1]}"
     return " ".join(tokens) if tokens else "djset"
@@ -1385,6 +1411,52 @@ def _cmd_bench(
         ) from exc
 
     return 0, _SCHEMA_VERSION, res, [], [], [json.dumps(res)]
+
+
+def _cmd_proofs_list(args: argparse.Namespace):
+    """What a kept proof run is costing right now, newest first."""
+    from djset import proofs
+
+    root = proofs.proof_root()
+    runs = proofs.list_runs(root)
+    total = sum(size for _, size, _ in runs)
+    data = {
+        "root": str(root),
+        "count": len(runs),
+        "bytes": total,
+        "runs": [
+            {"path": str(path), "bytes": size, "age_hours": round(age, 2)}
+            for path, size, age in runs
+        ],
+    }
+    human = [f"proof runs under {root}: {len(runs)}, {proofs.human_bytes(total)}"]
+    if not runs:
+        human.append("  none — every bench run cleaned up after itself")
+    for row in data["runs"]:
+        human.append(
+            f"  {proofs.human_bytes(row['bytes']):>10s}  {row['age_hours']:7.1f}h  {row['path']}"
+        )
+    return 0, _SCHEMA_VERSION, data, [], [], human
+
+
+def _cmd_proofs_purge(args: argparse.Namespace):
+    """Delete kept proof runs — never a path that resolves outside the root."""
+    from djset import proofs
+
+    result = proofs.purge_runs(
+        older_than_hours=args.older_than_hours, dry_run=args.dry_run
+    )
+    verb = "would remove" if result["dry_run"] else "removed"
+    human = [
+        f"proofs under {result['root']}: {verb} {len(result['removed'])}, "
+        f"skipped {len(result['skipped'])}, "
+        f"{proofs.human_bytes(result['bytes'])}{' (dry run)' if result['dry_run'] else ''}"
+    ]
+    for path in result["removed"]:
+        human.append(f"  {verb}: {path}")
+    for row in result["skipped"]:
+        human.append(f"  skipped: {row['path']} ({row['reason']})")
+    return 0, _SCHEMA_VERSION, result, [], [], human
 
 
 def _resolve_track(candidates: list, token: str | None):
@@ -2565,6 +2637,10 @@ def _dispatch(
         return _cmd_models_fetch(args, cfg)
     if cmd in ("bench run", "bench report"):
         return _cmd_bench(args, cfg)
+    if cmd == "proofs list":
+        return _cmd_proofs_list(args)
+    if cmd == "proofs purge":
+        return _cmd_proofs_purge(args)
     if cmd == "loops":
         # Reachable only for a flag-first order (`djset --db X loops …`): the finder owns its
         # parser and prints its own envelope, so a nested parse here would double-print. Point
