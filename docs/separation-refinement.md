@@ -1,5 +1,7 @@
 # Separation refinement: making the unwanted content actually disappear
 
+> **Superseded in part** by [`separation-sota.md`](separation-sota.md), which surveys the field, measures the separator on our own records, and revises the remedies below where the measurements disagreed.
+
 Chris, 2026-12-07:
 
 > "We really want to try to get the sounds we are minimizing to really disappear. See if you can
