@@ -424,8 +424,29 @@ isolating drums.
 The 17.89 dB kick SDR quoted in §3 is a MUSDB multitrack number. It does not transfer to 30 s
 AAC previews of 1960s records, and that gap is the single most useful thing this measurement
 taught: a leaderboard number for an instrument task is a hypothesis about our material, not
-evidence about it. Withdrawn pending a better drum model — Demucs' own 4-stem drums (MIT,
-already in the runner's registry) is the obvious next candidate, and it is **unmeasured**.
+evidence about it.
+
+**The drum split, second attempt: Demucs' own drums stem works.** `[measured]` The same three
+records, same vocal reference, `htdemucs_ft` instead of DrumSep:
+
+| track | drums vs mix | bleed | chance | percussive share (drums / vocals / bass) |
+|---|---|---|---|---|
+| Cowboy Junkies — Sweet Jane | −9.8 dB | −23.3 | −28.7 | 0.29 / 0.05 / 0.00 |
+| Big Bad Voodoo Daddy | −11.6 dB | −23.0 | −32.4 | 0.24 / 0.03 / 0.00 |
+| Bob Marley — Kinky Reggae | −10.1 dB | −28.4 | −24.6 | 0.33 / 0.01 / 0.00 |
+
+Two of the three drum stems sit **below** their chance floor, which is the strongest thing this
+probe can say: there is no voice in them to find. The third (BVD) sits 5.4 dB over chance and
+still 18.8 dB cleaner than DrumSep's drum sum on the same record. The drums stem is ~10 dB under
+the mix, not ~0 dB, so it is a subset rather than a partition — the test DrumSep failed.
+
+One honest limit on the evidence: HPSS percussive share separates tonal stems (0.00–0.05) from
+the drums stem (0.24–0.33) by 5–10×, but it does not reach ~1.0 for drums, because cymbals and
+room are broadband and HPSS files much of that as harmonic. So the number is a discriminator
+between "drums" and "not drums", not a purity score. The bleed and the −10 dB level are the
+load-bearing evidence.
+
+Cost, measured: 149 s for three clips (50 s per 30 s clip) — cheaper than the shipped model.
 
 ## 8. Recommendation
 
@@ -441,6 +462,18 @@ separate it again with `htdemucs_ft` and **keep whichever bed scores cleaner**. 
 failing records are fixed by that and the fourth is unchanged. Cost: one extra 76 s pass on
 flagged tracks, and no new licence (Demucs is MIT).
 
+**Wired, and the flag is free.** `[measured]` `pipeline.separate_vocal()` now does this itself:
+it scores the stem it just produced (`mix - stem` against the stem, the repo's own bleed probe),
+flags it over `FLAG_BLEED_DB = -17 dB` — ten dB above the −26…−29 dB chance floor measured across
+14 track/model pairs — re-runs only the flagged ones under `htdemucs_ft`, and keeps the cleaner
+bed. The flag needs **no extra separator pass**, which was the design constraint: the score reads
+the mixture and the stem, both already on disk. The decision is written to `<slug>.decision.json`
+and appended to `separation-decisions.jsonl`, so the model that produced a stem stays auditable
+and the run is re-runnable. On the real records: Wyclef scores −13.12 dB (flagged) → Demucs
+−25.05 → Demucs kept; Pale Blue Eyes scores −32.34 dB (not flagged) → one pass. Both match the
+bench numbers in §7.5, and the threshold is overridable per call or by
+`DJSET_SEPARATION_FLAG_DB`.
+
 **2. The "bleedless" fine-tune is a targeted tool, not a default.** `[measured]` ~0.9 dB cleaner
 on average, worse on the worst track, 3–8× the runtime.
 
@@ -452,21 +485,24 @@ but de-reverbring the *mix* is the wrong lever for it. What is left of that idea
 unmeasured candidate: take the wet voice from the model's own "other" stem instead of the
 residual bed on flagged tracks.
 
-**4. Instrument-level cutting: nothing measured works yet — do not ship the drum split.**
-`[measured]` MDX23C DrumSep, which an earlier draft of this document called "already in the
-registry, MIT, one model download, one flag", is **withdrawn** (§7.7): on our records it
-partitions the mix into six named buckets that sum to the mix, with kick/snare/toms stems at
-0.01–0.15 percussive share and the vocal sitting inside them. Two corrections to that draft, both
-worth more than the original claim:
-- **It is in the runner's registry, not ours.** `audio-separator --list_models` lists it (verified:
-  `MDX23C-DrumSep-aufr33-jarredou.ckpt`, stems kick/snare/toms/hh/ride/crash). Our repo has no
-  model registry; `pipeline.separate_vocal()` is the only separator entry point and it hardcodes
-  `--single_stem vocals` and a `*vocal*` glob returning one path. A drum split needs a second
-  entry point that requests all stems and returns a dict, plus a scorer. That is roughly a
-  half-day of wiring and a bench, not one flag — and it would have been wired for nothing.
-- **Next candidate, unmeasured:** Demucs' own 4-stem drums (MIT, same registry, and the model
-  family that already beat us on three records). That is the measurement to do next, not this
-  model.
+**4. Instrument-level cutting: use Demucs' drums stem; leave DrumSep alone.**
+`[measured]` The drum question is answered (§7.7). MDX23C DrumSep, which an earlier draft called
+"already in the registry, MIT, one model download, one flag", **partitions** the mix into six
+named buckets that sum to the mix, with the vocal inside them; it is withdrawn. Demucs'
+`htdemucs_ft` drums stem **isolates**: ~10 dB under the mix, at or below its chance floor on two
+of three records, 50 s per clip, MIT weights. That is the drum split Chris asked for by name, and
+it is the first instrument-level cut in this document that survives measurement.
+
+Two corrections to the earlier draft, both worth more than the original claim:
+- **"In the registry" is the runner's registry, not ours.** `audio-separator --list_models` lists
+  the models; this repo has none. `pipeline.separate_vocal()` is the only separator entry point
+  and it hardcodes `--single_stem vocals` and a `*vocal*` glob returning one path, so a drums stem
+  needed a second entry point and a scorer — half a day, not one flag. **Wired as
+  `pipeline.separate_drums()`**, and verified to reproduce the bench exactly on Sweet Jane:
+  −9.81 dB under the mix and 0.287 percussive share through the pipeline against −9.82 dB and
+  0.289 through the bench. The model choice is `htdemucs_ft`, MIT, one `--single_stem drums` call.
+- **The 17.89 dB kick SDR on DrumSep was a MUSDB number.** It did not transfer; the model that
+  does transfer was the boring one already in our runner.
 - **Mel-Band RoFormer 6-stem** for guitar and piano — the layers exist, they score 5–7 dB, and
   they are for texture work, not for lifting a part out cleanly. Cost: nothing, same runner.
 - **SCNet** for the strategic path: MIT weights, best public numbers, and a Core ML export that

@@ -33,12 +33,22 @@ be a number with no referent. What is measured here is what can be: how far his 
 his own backing in the separated pair (mid-band LUFS difference), how much of the vocal stem's
 energy sits outside the band a voice occupies, and the mixture-consistency residual — all
 reference-free, all labelled as such.
+
+**A bad separation gets a second opinion, and the choice is recorded.** The shipped model is the
+default because it wins on most records, not because it wins on all of them: measured on our own
+previews, ``htdemucs_ft`` is 12 dB cleaner on Wyclef Jean and 6.5 dB worse on Sweet Jane, and on
+Daniel Johnston's boombox recordings the shipped model wins by 4.6 dB SDR. So every separation is
+scored (cheaply, on the pair it just produced) and a flagged one is re-run under
+``htdemucs_ft``; whichever bed is cleaner is kept, and the decision — both scores, the winner,
+the threshold — is written beside the stem and appended to ``separation-decisions.jsonl``. The
+flag costs no extra pass: the scorer reads ``mix - stem`` and the stem that was just written.
 """
 
 from __future__ import annotations
 
 import json
 import math
+import os
 import shutil
 import subprocess
 import tempfile
@@ -51,14 +61,18 @@ import soundfile as sf
 
 from djset.core.camelot import compatible_keys, wheel_distance
 from djset.mashup.build import Clock, Layer, MashupSpec, build_mashup, duck_gain, robust_clock
+from djset.surgery.bleed import bleed_margin
 
 __all__ = [
     "MODEL_CLAUSE",
     "MODEL_DEFAULT",
+    "SECOND_OPINION_CLAUSE",
+    "SECOND_OPINION_MODEL",
     "SeparatorUnavailable",
     "VocalMeasure",
     "measure_vocal",
     "render_pairing",
+    "separate_drums",
     "separate_vocal",
     "separator_status",
 ]
@@ -87,6 +101,29 @@ MODEL_CLAUSE = (
 
 _LEAD_ARTICULATION_FLOOR = 0.479
 _BED_PULSE_FLOOR = 0.35
+
+#: The MIT-licensed second opinion. Demucs wins on vintage wall-of-sound mixes and loses to the
+#: shipped model on lo-fi mono material, which is why the choice is made per track and not by
+#: preference.
+SECOND_OPINION_MODEL = "htdemucs_ft.yaml"
+
+#: Demucs' weights are MIT, which is why the second opinion and the drum stem are the two things
+#: in this module a public repo could ship.
+SECOND_OPINION_CLAUSE = (
+    "htdemucs_ft (Demucs, Meta): code and weights MIT. Fetched at runtime into "
+    "~/.local/share/djset/separator-models, never committed, run as a subprocess."
+)
+
+#: Flag a stem when its own bed explains the voice louder than this, in dB. The bed is
+#: ``mix - stem`` and the scorer is :func:`djset.surgery.bleed.bleed_margin`, so the decision
+#: costs no extra separator pass. On 14 measured track/model pairs the chance floor sat at -26 to
+#: -29 dB, so -17 dB is roughly ten dB of margin above the null: a stem that scores there has
+#: audible voice left in its bed. Override with ``DJSET_SEPARATION_FLAG_DB``.
+FLAG_BLEED_DB = -17.0
+
+#: Where the per-stem decision record goes, and the append-only log beside it.
+DECISION_SUFFIX = ".decision.json"
+DECISION_LOG = "separation-decisions.jsonl"
 
 
 class SeparatorUnavailable(RuntimeError):
@@ -264,6 +301,77 @@ def _ffmpeg() -> str:
     return exe
 
 
+def _decode_to_wav(src: str | Path, wav: Path, sample_rate: int) -> None:
+    """Decode anything ffmpeg reads to float WAV. A format step, before the model sees it."""
+    subprocess.run(
+        [_ffmpeg(), "-v", "error", "-y", "-i", str(src), "-ar", str(sample_rate),
+         "-ac", "2", "-c:a", "pcm_f32le", str(wav)],
+        check=True,
+    )
+
+
+def _flag_threshold(flag_db: float | None) -> float:
+    """The bleed level at which a stem gets a second opinion. Explicit argument, then env, then
+    :data:`FLAG_BLEED_DB`."""
+    if flag_db is not None:
+        return float(flag_db)
+    raw = os.environ.get("DJSET_SEPARATION_FLAG_DB", "").strip()
+    if not raw:
+        return FLAG_BLEED_DB
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise ValueError(f"DJSET_SEPARATION_FLAG_DB is not a number: {raw!r}") from exc
+
+
+def _separator_call(model: str, src_wav: Path, stem_dir: Path, stem: str = "vocals") -> None:
+    """One separator process, one model, one file, one stem. Failures carry the runner's tail."""
+    stem_dir.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [str(SEPARATOR_BIN), "--model_file_dir", str(MODEL_DIR), "-m", model,
+         "--output_dir", str(stem_dir), "--output_format", "WAV",
+         "--single_stem", stem, str(src_wav)],
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-6:]
+        raise SeparatorUnavailable(
+            f"{SEPARATOR_BIN.name} failed on {Path(src_wav).name} with {model} "
+            f"(exit {proc.returncode}):\n" + "\n".join(tail)
+        )
+
+
+def _stem_named(stem_dir: Path, needle: str, model: str) -> Path:
+    """The stem whose name contains ``needle``, matched case-insensitively.
+
+    Case matters: the runners name their output ``_(Vocals)_`` and ``_(vocals)_`` depending on
+    the model, and a case-sensitive glob silently finds nothing for one of them.
+    """
+    got = [p for p in sorted(stem_dir.glob("*.wav")) if needle in p.name.lower()]
+    if not got:
+        raise SeparatorUnavailable(f"{model} produced no {needle} stem in {stem_dir}")
+    return got[0]
+
+
+def _vocal_stem(stem_dir: Path, model: str) -> Path:
+    return _stem_named(stem_dir, "vocal", model)
+
+
+def _stem_bleed_db(mix_wav: Path, vocal_wav: Path) -> float:
+    """How much of the voice the stem's own residual bed still explains, in dB.
+
+    Reference-free and cheap: no ground truth, no second model, no second separator pass — just
+    the mixture the model was given minus the stem it produced. More negative is cleaner.
+    """
+    mix, _ = sf.read(str(mix_wav), dtype="float32", always_2d=True)
+    voc, _ = sf.read(str(vocal_wav), dtype="float32", always_2d=True)
+    n = min(len(mix), len(voc))
+    if n == 0:
+        raise SeparatorUnavailable(f"{Path(vocal_wav).name} is empty")
+    return float(bleed_margin(mix[: n] - voc[: n], voc[: n]))
+
+
 def separate_vocal(
     src: str | Path,
     *,
@@ -272,6 +380,8 @@ def separate_vocal(
     model: str = MODEL_DEFAULT,
     force: bool = False,
     sample_rate: int = 44100,
+    second_opinion: bool = True,
+    flag_db: float | None = None,
 ) -> dict[str, Any]:
     """Separate one file's vocal, caching the stem by slug. Returns the stem's provenance.
 
@@ -281,15 +391,28 @@ def separate_vocal(
     The cache is keyed by the caller's slug rather than by content hash: the slug names a
     *recording*, and re-separating the same recording with the same model would only reproduce
     the same stem. ``force`` re-runs it.
+
+    Every stem is scored on the pair it just produced (``_stem_bleed_db``). A stem over
+    ``flag_db`` is separated again under :data:`SECOND_OPINION_MODEL` and the cleaner bed wins.
+    The decision is written to ``<slug>.decision.json`` and appended to
+    ``separation-decisions.jsonl`` in ``out_dir``, so the model that produced a stem is auditable
+    after the fact. The second opinion costs one extra pass on flagged tracks only.
     """
     out = Path(out_dir) / f"{slug}.wav"
+    side = Path(out_dir) / f"{slug}{DECISION_SUFFIX}"
     if out.exists() and out.stat().st_size > 0 and not force:
+        recorded = json.loads(side.read_text()) if side.exists() else None
         return {
             "path": str(out),
-            "model": model,
+            "model": recorded["winner"] if recorded else model,
+            "requested_model": model,
             "cached": True,
             "seconds": None,
             "licence": MODEL_CLAUSE,
+            "bleed_db": recorded["bleed_db"] if recorded else None,
+            "flagged": recorded["flagged"] if recorded else None,
+            "second_opinion": recorded,
+            "decision": str(side) if recorded else None,
         }
     if not SEPARATOR_BIN.exists():
         raise SeparatorUnavailable(
@@ -301,39 +424,97 @@ def separate_vocal(
             f"djset/mashup/pipeline.py."
         )
     out.parent.mkdir(parents=True, exist_ok=True)
+    threshold = _flag_threshold(flag_db)
     with tempfile.TemporaryDirectory(prefix="djsep-") as tmp:
         tmp_dir = Path(tmp)
         wav = tmp_dir / "src.wav"
-        subprocess.run(
-            [_ffmpeg(), "-v", "error", "-y", "-i", str(src), "-ar", str(sample_rate),
-             "-ac", "2", "-c:a", "pcm_f32le", str(wav)],
-            check=True,
-        )
+        _decode_to_wav(src, wav, sample_rate)
         stem_dir = tmp_dir / "stems"
-        stem_dir.mkdir()
-        proc = subprocess.run(
-            [str(SEPARATOR_BIN), "--model_file_dir", str(MODEL_DIR), "-m", model,
-             "--output_dir", str(stem_dir), "--output_format", "WAV",
-             "--single_stem", "vocals", str(wav)],
-            capture_output=True,
-            text=True,
-        )
-        if proc.returncode != 0:
-            tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-6:]
-            raise SeparatorUnavailable(
-                f"{SEPARATOR_BIN.name} failed on {Path(src).name} (exit {proc.returncode}):\n"
-                + "\n".join(tail)
-            )
-        got = sorted(stem_dir.glob("*vocals*.wav"))
-        if not got:
-            raise SeparatorUnavailable(f"separator produced no vocal stem for {Path(src).name}")
-        shutil.move(str(got[0]), out)
+        _separator_call(model, wav, stem_dir)
+        shutil.move(str(_vocal_stem(stem_dir, model)), out)
+        bleed = _stem_bleed_db(wav, out)
+        decision: dict[str, Any] = {
+            "slug": slug,
+            "requested_model": model,
+            "flag_db": threshold,
+            "bleed_db": round(bleed, 2),
+            "flagged": bleed > threshold,
+            "alt_model": None,
+            "alt_bleed_db": None,
+            "winner": model,
+            "kept": "first",
+        }
+        if second_opinion and decision["flagged"]:
+            alt_dir = tmp_dir / "alt"
+            _separator_call(SECOND_OPINION_MODEL, wav, alt_dir)
+            alt = _vocal_stem(alt_dir, SECOND_OPINION_MODEL)
+            alt_bleed = _stem_bleed_db(wav, alt)
+            decision["alt_model"] = SECOND_OPINION_MODEL
+            decision["alt_bleed_db"] = round(alt_bleed, 2)
+            if alt_bleed < bleed:
+                shutil.copyfile(alt, out)
+                decision["winner"] = SECOND_OPINION_MODEL
+                decision["kept"] = "second_opinion"
+    side.parent.mkdir(parents=True, exist_ok=True)
+    side.write_text(json.dumps(decision, indent=1) + "\n")
+    with (side.parent / DECISION_LOG).open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(decision) + "\n")
+    return {
+        "path": str(out),
+        "model": decision["winner"],
+        "requested_model": model,
+        "cached": False,
+        "seconds": round(sf.info(str(out)).duration, 3),
+        "licence": MODEL_CLAUSE,
+        "bleed_db": decision["bleed_db"],
+        "flagged": decision["flagged"],
+        "second_opinion": decision,
+        "decision": str(side),
+    }
+
+
+def separate_drums(
+    src: str | Path,
+    *,
+    out_dir: str | Path,
+    slug: str,
+    model: str = SECOND_OPINION_MODEL,
+    force: bool = False,
+    sample_rate: int = 44100,
+) -> dict[str, Any]:
+    """Separate one file's drums. Returns the stem's provenance.
+
+    Demucs is the model that isolates rather than partitions on this material: measured ~10 dB
+    under the mix and at or below its bleed chance floor on two of three records, for 50 s per
+    30 s clip (``docs/separation-sota.md`` §7.7). Its weights are MIT, so this is the one
+    instrument-level cut the repo could ship without a licence argument.
+
+    Deliberately separate from :func:`separate_vocal`: different model, different stem, different
+    failure mode, and a caller that wants a bed wants the voice out rather than the drums in.
+    """
+    out = Path(out_dir) / f"{slug}.drums.wav"
+    if out.exists() and out.stat().st_size > 0 and not force:
+        return {
+            "path": str(out),
+            "model": model,
+            "cached": True,
+            "seconds": None,
+            "licence": SECOND_OPINION_CLAUSE,
+        }
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="djdrums-") as tmp:
+        tmp_dir = Path(tmp)
+        wav = tmp_dir / "src.wav"
+        _decode_to_wav(src, wav, sample_rate)
+        stem_dir = tmp_dir / "stems"
+        _separator_call(model, wav, stem_dir, stem="drums")
+        shutil.move(str(_stem_named(stem_dir, "drum", model)), out)
     return {
         "path": str(out),
         "model": model,
         "cached": False,
         "seconds": round(sf.info(str(out)).duration, 3),
-        "licence": MODEL_CLAUSE,
+        "licence": SECOND_OPINION_CLAUSE,
     }
 
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
 import sys
 import time
@@ -141,6 +142,12 @@ def probe_dereverb(tracks: list[str], work: Path, model: str) -> list[dict]:
     return score(tracks, vocals, beds, f"{model} -> {pipeline.MODEL_DEFAULT}", "dereverb")
 
 
+def _stem_label(path: Path) -> str:
+    """The model's own stem name: the parenthesised token, else the whole stem."""
+    found = re.findall(r"\(([^)]+)\)", path.stem)
+    return (found[-1] if found else path.stem).strip().lower()
+
+
 def probe_drums(tracks: list[str], work: Path, drum_model: str) -> list[dict]:
     sources = []
     for i, name in enumerate(tracks):
@@ -156,22 +163,29 @@ def probe_drums(tracks: list[str], work: Path, drum_model: str) -> list[dict]:
         v = _load(vocs[key][0])
         mix = _load(src)
         vocals[key] = v
-        beds[key] = mix[: len(v)] - v[: len(mix)]
         total = float(np.sum(mix.astype(np.float64) ** 2))
         shares, names, perc = {}, [], {}
         drum_sum = np.zeros_like(v)
+        chosen = None
         for p in drums[key]:
             y = _load(p)
             drum_sum[: len(y)] += y[: len(drum_sum)]
-            label = next((s for s in DRUM_STEMS if s in p.name.lower()), p.stem.split("(")[-1].rstrip(")"))
+            label = _stem_label(p)
             names.append(label)
             shares[label] = round(float(np.sum(y.astype(np.float64) ** 2)) / max(total, 1e-12), 3)
             perc[label] = round(_percussive_share(y), 3)
+            if "drum" in label:
+                chosen = y
+        # A model with a single drum stem is scored on that stem; a model that splits drums into
+        # parts is scored on their sum, because the sum is what the pipeline would render.
+        bed = chosen if chosen is not None else drum_sum
+        beds[key] = bed
+        bed_energy = float(np.sum(bed.astype(np.float64) ** 2))
         extra[key] = {"drum_stems": names, "drum_energy_share": shares,
                       "drum_percussive_share": perc,
-                      "drum_sum_vs_mix_db": round(_db(float(np.sum(drum_sum.astype(np.float64) ** 2)), total), 2)}
-        beds[key] = drum_sum  # score the drum sum where the bed would be
-    return score(tracks, vocals, beds, f"{drum_model} (drum sum vs vocal)", "drums", extra)
+                      "scored_bed": "single drum stem" if chosen is not None else "sum of stems",
+                      "drum_sum_vs_mix_db": round(_db(bed_energy, total), 2)}
+    return score(tracks, vocals, beds, f"{drum_model} (drums vs vocal)", "drums", extra)
 
 
 def probe_models(tracks: list[str], work: Path, models: list[str]) -> list[dict]:
