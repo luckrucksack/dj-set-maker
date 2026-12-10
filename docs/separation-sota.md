@@ -579,6 +579,13 @@ ceiling has to be solved for both files at once (take the headroom the louder pe
 target for both). That is now what `deliver_stems` does, and it is the kind of bug that makes a
 listening test lie in the direction of the louder file.
 
+**And it is now checked, not hoped for.** The first attempt at the fix shipped a pair 1.38 LU apart
+(−20.92 vs −19.54 LUFS, neither anywhere near the ceiling) because the joint solve was not in the
+code yet, and nothing in the run objected. `deliver_stems` ends with `assert_loudness_matched`:
+more than `LOUDNESS_TOLERANCE_LU` (0.1) of spread and the bench refuses to hand over the files. A
+contract that only prints is a contract that gets ignored — the test suite reproduces the old
+per-file defect and requires the guard to catch it.
+
 ### 7.11 The headline metric is band-limited, and the model that wins on it loses on the axis it does not score
 
 `[measured]` `bleed_db` is fitted over the vocal band. `bass_share` and `bass_db` are a *separate*

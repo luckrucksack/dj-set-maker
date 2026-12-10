@@ -56,6 +56,11 @@ from separation_eval import _decode, _load, _preview  # noqa: E402
 SECOND_MODEL = "htdemucs_ft.yaml"
 
 
+#: Two delivered files may differ by this much loudness and no more. The A/B's whole claim is
+#: "same audio, one variable", and loudness is the variable that lies most convincingly.
+LOUDNESS_TOLERANCE_LU = 0.1
+
+
 def sha256(path: Path) -> str:
     h = hashlib.sha256()
     with path.open("rb") as fh:
@@ -103,6 +108,22 @@ def measure(path: Path) -> dict:
     }
 
 
+def assert_loudness_matched(delivered: dict[str, dict]) -> None:
+    """The contract this bench exists to keep, checked rather than hoped for.
+
+    The first attempt at joint headroom shipped a pair 1.38 LU apart (-20.92 vs -19.54 LUFS) and
+    nothing stopped it: a listen like that is a test about gain, and the verdict would have been
+    about gain too.
+    """
+    louds = [d["measured"]["lufs"] for d in delivered.values() if d["measured"]["lufs"] is not None]
+    if len(louds) > 1 and max(louds) - min(louds) > LOUDNESS_TOLERANCE_LU:
+        raise SystemExit(
+            f"refusing to hand over an A/B that is not loudness-matched: {louds} differ by "
+            f"{max(louds) - min(louds):.2f} LU (tolerance {LOUDNESS_TOLERANCE_LU} LU). The listen "
+            "would be about gain, not about the models."
+        )
+
+
 def deliver_stems(out_dir: Path, name: str, stems: dict[str, Path], second_model: str,
                   target_lufs: float = -13.0, ceiling_db: float = -1.0) -> dict[str, dict]:
     """Copy the two vocal stems out, matched in loudness behind a shared true-peak ceiling.
@@ -127,6 +148,7 @@ def deliver_stems(out_dir: Path, name: str, stems: dict[str, Path], second_model
         print(f"  loudness target {target_lufs:+.1f} -> {shared:+.1f} LUFS for both "
               f"({excess:.1f} dB of headroom the louder peak needs)")
 
+    out_dir.mkdir(parents=True, exist_ok=True)
     suffix = {"shipped": "shipped model",
               "second": f"second opinion ({second_model.replace('.yaml', '')})"}
     delivered: dict[str, dict] = {}
@@ -147,6 +169,8 @@ def deliver_stems(out_dir: Path, name: str, stems: dict[str, Path], second_model
         }
         print(f"  wrote {final.name}  ({delivered[tag]['measured']['lufs']} LUFS, "
               f"{delivered[tag]['measured']['true_peak_db']} dBTP)")
+
+    assert_loudness_matched(delivered)
     return delivered
 
 
