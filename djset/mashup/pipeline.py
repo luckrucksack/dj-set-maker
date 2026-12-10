@@ -900,6 +900,8 @@ def render_pairing(
     bed_ratio: tuple[int, int] = (1, 1),
     bed_under_lead_db: float = 3.0,
     bed_duck_db: float = 0.0,
+    lead_start_beat: float | None = None,
+    bed_start_beat: float | None = None,
     notes: str = "",
 ) -> dict[str, Any]:
     """Render through :func:`build_mashup` and attach the measurements the plan cannot know.
@@ -907,6 +909,10 @@ def render_pairing(
     ``build_mashup`` measures what the *render* did; it cannot know how the vocal was obtained or
     what the source's tempo did before it was rendered. Those facts travel in ``measurements`` and
     are merged into the returned plan, so one JSON answers every question about a render.
+
+    ``lead_start_beat`` and ``bed_start_beat`` exist for the A/B: when two renders differ only in
+    the stem they are handed, the phrase offset has to be a value both are given, not a value each
+    one measures. Left None, both are chosen as before.
     """
     spec = MashupSpec(
         name=name,
@@ -917,6 +923,8 @@ def render_pairing(
         bed_ratio=bed_ratio,
         bed_under_lead_db=bed_under_lead_db,
         bed_duck_db=bed_duck_db,
+        lead_start_beat=lead_start_beat,
+        bed_start_beat=bed_start_beat,
         notes=notes,
     )
     plan = build_mashup(spec, out_path)

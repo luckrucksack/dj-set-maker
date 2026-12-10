@@ -448,6 +448,129 @@ load-bearing evidence.
 
 Cost, measured: 149 s for three clips (50 s per 30 s clip) — cheaper than the shipped model.
 
+### 7.8 Is SCNet in the runner? No — and that is the finding
+
+`[measured]` The separator was provisioned fresh for this run (`audio-separator`, torch 2.15.0,
+MPS available on this Mac). `audio-separator --list_models` returns **172 models**. Grepping that
+list case-insensitively for `scnet` returns **nothing**.
+
+SCNet is not a model this repo's runner can load at all. It exists in ZFTurbo's MSST under four
+architecture keys — `scnet`, `scnet_tran`, `scnet_masked`, `scnet_roformer` `[primary]` — which is a
+different runtime with a different checkpoint format and its own training loop.
+
+Three consequences, in order of how much they change the plan:
+
+1. **The 60× is untestable with tonight's tooling, and its status is now explicit: third-party, on
+   a different runtime (Core ML), never measured on our material.** §8's earlier phrasing — "one
+   to two days of integration" — was right for a reason it did not say out loud: the speed is not
+   a flag to flip, it is the *output* of the integration. Until someone exports and runs it here,
+   the number is a hypothesis about our machine.
+2. **The licence fix is not a swap.** The reason SCNet matters is that its weights are MIT while
+   the checkpoint we ship is not `[primary]`; getting there means a second runtime or an export
+   path, not a different `-m` argument.
+3. **What the check did buy is certainty about scope.** A plan that assumed "SCNet is in the
+   registry, MIT, one download" would have been wrong at step one. The check cost one command and
+   four seconds.
+
+### 7.9 Which pairings can still be rebuilt — and what that does to the A/B
+
+The second opinion is a claim about audio, so it needs an ear, and an ear needs a pairing. The
+taste ledger is the only legitimate source of pairings. Two measurements, neither of them the
+answer anyone wanted:
+
+1. **The four hard records have no pairing.** Wyclef Jean, Bob Marley, Neil Diamond and Big Bad
+   Voodoo Daddy appear in the library and in the separation bench, and in **zero** rows of
+   `taste/ledger.jsonl`. The 12.0 dB Wyclef gain cannot be put in front of an ear that way, and
+   inventing a pairing to show it off would be measuring the demo rather than the record.
+2. **Most of the ledger's pairings can no longer be built.** Of **48** distinct (lead, bed) pairs
+   in the ledger, **5** resolve to previews that still exist. The library was re-fetched on
+   2026-12-08 and now holds 356 previews, 191 of them Daniel Johnston; the 1960s lounge, rap and
+   Britpop records most pairings were built from are not in it. Re-rendering those 43 verdicts
+   would start with re-acquiring their sources.
+
+All five survivors are Daniel Johnston leads — and Chris rejected every one of them for a musical
+reason that has nothing to do with separation: *"Daniel Johnston is his own universe and he
+deserves to be there on his own."* So any A/B built from the ledger is a **separation** proof on a
+pairing he has already rejected, not a pairing proposal. Listen to the vocal lane, not the song.
+
+`[measured]` The ten records the five buildable pairs are made of, shipped model, one batch
+(625 s for ten clips — 62.5 s per 30 s clip):
+
+| record | role in the pairing | bleed | chance | margin | over the −17 dB flag |
+|---|---|---|---|---|---|
+| Long Beach Dub All Stars — Sunny Hours | bed | −8.3 | −27.3 | +19.0 | yes |
+| 4 Etoiles — Doly | bed | −14.9 | −27.9 | +13.0 | yes |
+| Daniel Johnston — High Horse | **lead** | −15.5 | −26.7 | +11.2 | **yes** |
+| Daniel Johnston — Without You | lead | −17.7 | −28.5 | +10.8 | no (0.7 dB under) |
+| King Biscuit Time — I Walk the Earth | bed | −18.1 | −28.9 | +10.8 | no |
+| Daniel Johnston — Lost in My Infinite Memory | lead | −18.8 | −27.4 | +8.6 | no |
+| Daniel Johnston — Freedom | lead | −19.2 | −28.2 | +9.0 | no |
+| Thievery Corporation — Focus on Sight | bed | −21.2 | −29.2 | +8.0 | no |
+| Daniel Johnston — Light of Day | lead | −22.4 | −28.3 | +5.9 | no |
+| Zero 7 — Red Dust | bed | −23.5 | −29.1 | +5.6 | no |
+
+**The flag only ever sees the lead.** `_cmd_mashup_build` hands `build_mashup` the bed's *raw
+preview* and never sets `Layer.debox`, so a bed is rendered as the whole record — which is what
+makes a mashup a mashup rather than a remix — and `clean_bed`, the module written to remove a
+bed's ghost, is unreachable from the CLI. The second opinion therefore improves the **lead's**
+stem and nothing else, and the numbers above are read that way: the worst *lead* among the
+buildable pairs is High Horse at −15.5 dB, the only buildable lead that trips the flag. Sunny
+Hours' −8.3 dB is context, not a target: no model swap can reach it, and reaching it would be a
+wiring decision about whether beds get separated at all.
+
+`[measured]` The same batch probed leak (re-extracting the residual and asking whether the first
+pass missed anything): median **−32.3 dB**, at most **6 %** of the first-pass vocal recoverable
+(Sunny Hours), and one meaningless outlier — Red Dust reads "89 % of the first-pass vocal" against
+a reference stem that is nearly silent, which is a ratio about nothing. The second pass is not a
+fix for bleed on any of these records; it was already ruled out in §7.3 and this set agrees.
+
+That is the honest scope of §8.1: **score the stem, not "the bed"** — the rule was written as if
+every record in a pairing were separated, and only the lead is.
+
+### 7.10 The A/B — what an ear can actually be given
+
+`[measured]` The measurement says the second opinion gains 12 dB on Wyclef Jean. A measurement
+about a metric is not a result until an ear can disagree with it, so `bench/ab_second_opinion.py`
+builds the pair: **one variable** (which model separated the lead's voice), everything else held by
+measuring once and passing the same values into both renders — same bed, same beat grid, same
+master tempo, same phrase offset, same excerpt length, same master, `identity` flavor so nothing
+but the ceiling touches the audio.
+
+**The pairing that exists.** Of the five buildable ledger pairings, exactly one has a lead over the
+flag: High Horse vs. Doly.
+
+| | shipped | htdemucs_ft | delta |
+|---|---|---|---|
+| bleed | −15.5 dB | −14.1 dB | **+1.4 dB (worse)** |
+| loudness | −13.02 LUFS | −13.01 LUFS | — |
+| true peak | −1.0 dBTP | −1.0 dBTP | — |
+
+**The second opinion loses here**, and the branch does the thing it was built to do: it separates
+the alt, measures it, compares, and keeps the first stem. So the pair is a *null with different
+artefacts* — which is a result, not a failure. The flag fires at −17 dB because that is ~10 dB
+above the chance floor, not because every flagged record improves; §7.5's Sweet Jane (−6.5 dB) said
+the same thing from the other side. A false fire costs 58 s of Demucs and no quality.
+
+**The record where it wins has no pairing.** Wyclef Jean is in no ledger row, so its 12 dB cannot
+be heard in a pairing render without inventing one. It can be heard in the stems, solo and
+loudness-matched:
+
+| | shipped | htdemucs_ft |
+|---|---|---|
+| bleed | −13.1 dB | −24.9 dB |
+| loudness | −16.44 LUFS | −16.44 LUFS |
+| true peak | −1.13 dBTP | −1.00 dBTP |
+
+**11.8 dB.** Both files are the same 30 s of the same preview at the same loudness behind the same
+ceiling.
+
+**A lesson the first attempt taught.** Matching both stems to −13 LUFS independently left them 1.4
+LU apart: a vocal stem is peaky, so each hit the ceiling by a different amount and the *quieter*
+one was no longer matched — an A/B about gain wearing an A/B's clothes. Loudness matching behind a
+ceiling has to be solved for both files at once (take the headroom the louder peak needs, lower the
+target for both). That is now what `deliver_stems` does, and it is the kind of bug that makes a
+listening test lie in the direction of the louder file.
+
 ## 8. Recommendation
 
 Ranked by what to do first, with the cost of each.
@@ -456,9 +579,9 @@ Ranked by what to do first, with the cost of each.
 `[measured]` No single model wins on every record: Demucs v4 fine-tuned — MIT weights, ~76 s per
 clip — is **12.0 dB cleaner on Wyclef Jean, 5.9 dB on Bob Marley, 3.7 dB on Neil Diamond**, and
 0.7 dB *worse* on Big Bad Voodoo Daddy, while losing 6.5 dB on Sweet Jane (§7.5, §7.7). So the
-rule is mechanical, not a preference: separate with the shipped model, score the bed with the
-repo's own bleed probe, and when a track lands more than ~10 dB above its chance floor,
-separate it again with `htdemucs_ft` and **keep whichever bed scores cleaner**. Three of the four
+rule is mechanical, not a preference: separate with the shipped model, score the stem it just
+produced with the repo's own bleed probe, and when a track lands more than ~10 dB above its
+chance floor, separate it again with `htdemucs_ft` and **keep whichever stem scores cleaner**. Three of the four
 failing records are fixed by that and the fourth is unchanged. Cost: one extra 76 s pass on
 flagged tracks, and no new licence (Demucs is MIT).
 
@@ -506,10 +629,11 @@ Two corrections to the earlier draft, both worth more than the original claim:
 - **Mel-Band RoFormer 6-stem** for guitar and piano — the layers exist, they score 5–7 dB, and
   they are for texture work, not for lifting a part out cleanly. Cost: nothing, same runner.
 - **SCNet** for the strategic path: MIT weights, best public numbers, and a Core ML export that
-  runs ~0.36 s per 7.8 s chunk on Apple Silicon — roughly **60× faster than what we run now**.
-  It would also make the repo's separation step shippable in the licence sense, which the
-  current checkpoint is not. Cost: one to two days of integration (ONNX/Core ML export,
-  overlap-add glue, a bench comparison), plus a licence check on any 5/6-stem fine-tune.
+  runs ~0.36 s per 7.8 s chunk on Apple Silicon — roughly **60× faster than what we run now**
+  `[primary, third-party measurement on a different runtime]`. It would also make the repo's
+  separation step shippable in the licence sense, which the current checkpoint is not. **Measured
+  since: it is not in the runner at all** (§7.8), so the 60× is untested on our material and the
+  integration is a runtime or an export, not a flag. Scoped in §9; **not started**, by design.
 
 **5. The tracks that still fail: spend Chris's ear, not the model's.**
 `[inference]` When a track fails after step 1's second opinion, the honest options are (a) hand-work it in
@@ -557,7 +681,83 @@ The brief asked for the survey to name what it discarded, not just what it chose
   in a *narrow* form: the members disagree by up to 12 dB on a given record, so a two-member vote
   on flagged tracks captures most of the benefit at a fraction of the cost.
 
-## 9. Sources
+## 9. SCNet, scoped — a plan, not a start
+
+Written to be decided on, not executed. Everything below is either measured here (§7.8) or
+primary (licence and runtime facts). No step in it has been started.
+
+### 9.1 What the licence actually grants, and what it doesn't
+
+- The SCNet authors' released **SCNet and SCNet-large pretrained weights are MIT**, code and
+  weights, consistent with the repository `[primary]`. ZFTurbo's MSST — the runtime that carries
+  the `scnet*` keys — is **MIT** as well `[primary]`.
+- **Weights MIT is not training-data MIT.** MUSDB18 is educational-purposes-only; MoisesDB and
+  MedleyDB are CC BY-NC-SA; whether a model trained on them is a derivative is *argued, not
+  settled* `[primary — the maintainers' own issue threads, MSST #245 and #255]`. For a public MIT
+  repo this is a documentation problem rather than a blocker **as long as no weights ship in the
+  tree**, which is the architecture we already have: the separator lives outside the repo
+  (`~/.local/share/djset/separator-venv`, `separator-models`) and is provisioned by recipe. That
+  mitigation should be stated in the doc a future contributor reads, not left implicit in a path.
+- **Any 5/6-stem fine-tune is its own licence question.** MVSep's Mega 53 weights are stated MIT
+  by the maintainer under the same training-data caveat, and the thread asking for provenance is
+  still open `[primary]`. Rule: fine-tunes are opt-in downloads, never bundled, and each gets a
+  provenance line here before a bench uses it.
+
+### 9.2 Path A — export to Core ML (the speed path, 1.5–2 days)
+
+1. **Checkpoint.** SCNet-large (4-stem) or SCNet XL IHF from the MSST release, fetched outside the
+   tree in the same place and style as the current models.
+2. **Reference forward pass first.** Run it in PyTorch on one 30 s clip and keep the stems as the
+   *reference*. No export work starts before this exists, because it is the only thing that can
+   tell a broken graph from a differently-sounding one.
+3. **ONNX export with a fixed chunk.** Static input shape (e.g. 8 s @ 44.1 kHz stereo), STFT
+   inside the graph or pulled out into the glue, but chosen deliberately. Dynamic shapes are the
+   trap: Core ML wants static ones, and audio chunks are where shape is least static.
+4. **Core ML conversion.** `coremltools`, mlprogram, float16, compute unit ANE/GPU. Numerics
+   validated against the ONNX reference *before* any benchmarking — a speed number for a model
+   that sounds different is not a result.
+5. **Overlap-add glue** — the part that decides whether this works:
+   - chunks are windowed (Hann) and accumulated into a weight buffer, then divided by it; the
+     normalization is not optional;
+   - overlap ≥ 25 % of the chunk, chosen from the model's receptive field rather than guessed;
+   - tail padded on the way in, trimmed on the way out;
+   - resampling explicit (preview AAC → 44.1 kHz float → model rate), never implicit;
+   - glue proven by null test against the PyTorch reference, reported as per-stem residual energy
+     in dB.
+6. **Bench, same protocol as §7.** The same ten records, the same bleed probe and chance floor,
+   runtime per 30 s clip on this Mac. The only claim that matters is the ratio against the ~60 s
+   shipped pass and the ~76 s Demucs pass, on our material.
+7. **Wire as a third backend, not a replacement.** `separate_vocal(model=...)` already takes a
+   model; a Core ML runner is a different `_separator_call` behind the same interface, so
+   `bench/ab_second_opinion.py` can put it in the same A/B as the other two.
+
+**Where it goes wrong, in order of likelihood:** static-shape mismatch in the STFT; chunk
+boundaries audible as a periodic artefact — the classic overlap-add bug, which a drum loop hides
+and a sustained pad exposes; float16 drift on the quiet stem; and ANE refusing ops and silently
+falling back to CPU, which yields a speed number that is a lie but still runs.
+
+### 9.3 Path B — second runtime, no export (0.5–1 day)
+
+MSST in its own venv, invoked as a subprocess exactly like `audio-separator` is now: same
+`--single_stem` contract, same stem cache, same bleed scorer, same decision log. Slower than Core
+ML, and it adds a second heavy dependency and a second model registry — but it is PyTorch numerics
+end to end, no export risk, and it puts MIT weights in the pipeline in a day.
+
+**This is the path I would take first.** The speed claim is the least verified thing in this
+document (§7.8), so betting a day on an export before knowing whether SCNet's quality holds on our
+material is backwards. Path B tests quality and licence for half a day; if it holds, Path A becomes
+an optimisation with a measured baseline to beat, and if it doesn't, we spent half a day rather
+than two.
+
+### 9.4 What decides between them
+
+- If the **arranger** is the next thing Chris wants: neither, yet. The pipeline separates at ~60 s
+  per clip, the second opinion fires only on flagged tracks, and the licence exposure stays a
+  documentation problem while no weights ship in the tree.
+- If the repo is going to be **handed to anyone else**, or renders are going to be **batched at
+  scale**: Path B, then Path A, in that order.
+
+## 10. Sources
 
 - TISMIR, *Evaluation Platform and Benchmarks for Music Source Separation* (2026), doi:10.5334/tismir.366 — Tables 3, 4, 8, 9; the SCNet MIT statement; MVSep leaderboards at https://mvsep.com/quality_checker
 - BS-RoFormer — Wang et al., arXiv:2309.02612; Mel-Band RoFormer — arXiv:2310.01809; SCNet — arXiv:2401.13276; MDX23C / Music-Source-Separation-Training — github.com/ZFTurbo/Music-Source-Separation-Training
