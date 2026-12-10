@@ -23,6 +23,46 @@ different numbers and this document names which is which every time.
 
 ---
 
+## 0. Status — read this first
+
+*Written 2026-12-10, when the arc closed. Every number below is measured in §7; nothing here is a
+plan.*
+
+- **The shipped model is the default, and it is good enough to mash with.**
+  `vocals_mel_band_roformer.ckpt` separates 6 of the 10 measured records cleanly by its own probe
+  and fails 4 by margin — three of them past the −17 dB flag (Big Bad Voodoo Daddy −13.1, Bob
+  Marley −12.0, Wyclef −13.1) and Neil Diamond at −18.3, which fails by margin without crossing it
+  `[measured, §7.1]`. The worst of them, Wyclef Jean at −13.12 dB, was played to Chris as a
+  loudness-matched A/B and called *"absolutely perfect"*. No model wins everywhere — `htdemucs_ft` is 12 dB cleaner on
+  Wyclef and 6.5 dB worse on Sweet Jane — so there is nothing to replace it *with*.
+- **The second opinion is a note that never acts.** It removes 11.8 dB more bleed, and 17.2 dB
+  against the mix reference the stem cannot move, and the listener could not hear either
+  `[measured, §7.11–7.13]`. `flagged` is written into `<slug>.decision.json` and selects nothing;
+  `second_opinion=False` by default. Asking for it costs 76 s/clip and buys a diagnostic — which
+  model fails a record, and how — not a repair.
+- **There is no post-pass, and on a continuous vocal there cannot be one.** A voicing-keyed mask
+  was built five ways and measured; its ceiling is 1.2–2.8 dB against a 17.6 dB target, because
+  24–47 % of the leak's energy sits inside the harmonic bins any such mask must protect
+  `[measured, §7.15]`. The direction is closed in the ledger, not just in prose: `djset taste
+  closed`.
+- **The only open question is licensing — and it is a licensing and portability decision for
+  Chris, not a bleed decision.** The shipped checkpoint is not MIT-clean for a public repo: the
+  architecture and the runner are MIT, the weights are a separately hosted work with no stated
+  terms `[primary, §1]`. SCNet's released weights *are* MIT, with a Core ML export claimed ~60×
+  faster `[primary — the authors' claim; unverified on this hardware, §7.8]`. Integrating it is
+  scoped in §9 and costs: **Path B** (MSST as a second runtime, no export) 0.5–1 day, PyTorch
+  numerics end to end, MIT weights in the pipeline; **Path A** (Core ML) another 1.5–2 days on
+  top, and only worth attempting once Path B's quality holds on our material. Neither is urgent
+  while no weights ship in the tree — the separator is provisioned outside the repo by recipe
+  (§1). It becomes urgent the moment the repo is handed to anyone else or renders are batched at
+  scale.
+
+**Chris's actual question — vocals clean enough to mash up — is answered: yes.** Further
+separation work now competes with the arranger for his attention, and the arranger is the main
+event.
+
+---
+
 ## 1. What we run today
 
 | | |
@@ -1012,6 +1052,12 @@ The brief asked for the survey to name what it discarded, not just what it chose
   on flagged tracks captures most of the benefit at a fraction of the cost.
 
 ## 9. SCNet, scoped — a plan, not a start
+
+**This section is a licensing and portability decision for Chris, not a bleed decision.** It is
+here because the shipped checkpoint's weights carry no stated terms and that is a problem for a
+public repo (§1) — not because the separation is bad. The quality question is closed: the shipped
+model is the default and the smear it leaves is inaudible (§0, §7.14). Nothing below would make a
+mash sound better; it would make the repo legally tidy and, on the authors' claim, faster.
 
 Written to be decided on, not executed. Everything below is either measured here (§7.8) or
 primary (licence and runtime facts). No step in it has been started.
