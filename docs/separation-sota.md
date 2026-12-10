@@ -368,40 +368,105 @@ shipped model is 2–3× slower than real time on this machine, which is fine fo
 and hopeless for anything interactive; the Core ML path is the only thing measured here that
 would change that.
 
+### 7.7 The remedies, measured
+
+Three remedies this document recommended on inference alone were then run on our own records.
+One survived, two did not.
+
+**The second opinion, on the four failing records.** `[measured]` One batch, `htdemucs_ft`,
+scored by the same probe on one consistent chance floor:
+
+| track | shipped | htdemucs_ft | delta |
+|---|---|---|---|
+| Wyclef Jean — Wish You Were Here | −13.1 | **−25.1** | **−12.0** |
+| Bob Marley — Kinky Reggae | −12.0 | **−17.9** | **−5.9** |
+| Neil Diamond — Sweet Caroline | −18.3 | **−14.6** | **−3.7** |
+| Big Bad Voodoo Daddy — When It Comes To Love | −13.1 | −12.4 | +0.7 |
+
+Three of four improve, one regresses slightly — and §7.5 shows Sweet Jane regressing 6.5 dB the
+other way. So the rule is not "use Demucs on failures", it is **score both and keep the cleaner
+bed**. Cost, measured: 304 s for four clips, 76 s per 30 s clip.
+
+**De-reverb before separation — measured and withdrawn.** `[measured]` Both Mel-Band de-reverb
+checkpoints in the registry, same four tracks, same scorer:
+
+| track | baseline | de-reverb (19.17 SDR) | de-reverb (18.81 SDR, less aggressive) |
+|---|---|---|---|
+| Big Bad Voodoo Daddy | −13.1 | −14.1 | −14.4 |
+| Bob Marley | −12.0 | −12.6 | −12.9 |
+| Wyclef Jean | −13.1 | −12.9 | −12.6 |
+| Neil Diamond | −18.3 | **−9.1** | **−10.1** |
+
+Two tracks gain half a dB to 1.3 dB, two lose, and the wall-of-sound record loses **8–9 dB**.
+The envelope correlation agrees independently: Neil Diamond goes from +0.22 to +0.36/+0.32, so
+the vocal stem carries *more* of the record after de-reverb, not less.
+
+One honest caveat on interpretation: a de-reverb pass moves energy between the vocal and the
+residual by construction, so this metric is scoring a slightly different decomposition rather
+than the same one. But a mitigation that is neutral-to-negative on our own measure and
+catastrophic on the hardest record does not earn a place in the pipeline. Withdrawn.
+
+**The drum split — measured and withdrawn.** `[measured]` MDX23C DrumSep on three records. The
+six stems sum to essentially the whole mix, and they are not percussive:
+
+| track | drum sum vs mix | kick | snare | toms | hh/ride/crash | percussive share (kick/snare/toms) |
+|---|---|---|---|---|---|---|
+| Cowboy Junkies — Sweet Jane | −0.24 dB | 7.9 % | 10.0 % | **51.1 %** | 4.4 % | 0.08 / 0.01 / 0.01 |
+| Big Bad Voodoo Daddy | −1.58 dB | 7.6 % | 21.0 % | 13.6 % | 9.8 % | 0.01 / 0.04 / 0.01 |
+| Bob Marley — Kinky Reggae | −1.52 dB | 32.6 % | 8.8 % | 8.6 % | 7.2 % | 0.02 / 0.15 / 0.06 |
+
+A kick stem whose energy is 99 % harmonic is not a kick. On Sweet Jane the "toms" bucket carries
+half the mix's energy, which no tom part in that arrangement does. And the vocal explains
+−4.8 / −2.0 / −0.9 dB of the drum sum against a −27 dB chance floor: the voice is *inside* the
+drums. DrumSep as our runner exposes it partitions the mix into six named buckets rather than
+isolating drums.
+
+The 17.89 dB kick SDR quoted in §3 is a MUSDB multitrack number. It does not transfer to 30 s
+AAC previews of 1960s records, and that gap is the single most useful thing this measurement
+taught: a leaderboard number for an instrument task is a hypothesis about our material, not
+evidence about it. Withdrawn pending a better drum model — Demucs' own 4-stem drums (MIT,
+already in the runner's registry) is the obvious next candidate, and it is **unmeasured**.
+
 ## 8. Recommendation
 
 Ranked by what to do first, with the cost of each.
 
-**1. Keep Mel-Band RoFormer as the default, and add a second opinion for the tracks that fail.**
-`[measured]` No single model wins on every record: Demucs v4 fine-tuned — MIT weights, and the
-cheapest thing we have at ~80 s per clip — is **12 dB cleaner on Wyclef Jean** and 5.8 dB
-cleaner on Bob Marley, while losing 6.5 dB on Sweet Jane where the shipped model wins. So:
-separate with the shipped model, score the bed with the repo's own bleed probe, and when a
-track comes back more than ~10 dB above its chance floor, separate it again with
-`htdemucs_ft` and keep whichever bed scores cleaner. That is a measured fix for the exact
-complaint, it needs no new licence (Demucs is MIT), and it costs one extra 80 s pass on the
-tracks that need it. Cost: a flag and a comparison, nothing more.
+**1. Keep Mel-Band RoFormer as the default, and score a second opinion on the tracks that fail.**
+`[measured]` No single model wins on every record: Demucs v4 fine-tuned — MIT weights, ~76 s per
+clip — is **12.0 dB cleaner on Wyclef Jean, 5.9 dB on Bob Marley, 3.7 dB on Neil Diamond**, and
+0.7 dB *worse* on Big Bad Voodoo Daddy, while losing 6.5 dB on Sweet Jane (§7.5, §7.7). So the
+rule is mechanical, not a preference: separate with the shipped model, score the bed with the
+repo's own bleed probe, and when a track lands more than ~10 dB above its chance floor,
+separate it again with `htdemucs_ft` and **keep whichever bed scores cleaner**. Three of the four
+failing records are fixed by that and the fourth is unchanged. Cost: one extra 76 s pass on
+flagged tracks, and no new licence (Demucs is MIT).
 
 **2. The "bleedless" fine-tune is a targeted tool, not a default.** `[measured]` ~0.9 dB cleaner
 on average, worse on the worst track, 3–8× the runtime.
 
-**3. Attack the wet part, not the model.** `[measured]`→`[inference]`
-The second-pass probe (§7.3) found at most 6 % of the vocal recoverable from the bed, so
-"re-separate and add it back" is not the fix — the leftover is not voice the model recognises.
-The signature points at reverb and doubled takes, which the model files under "other": that is
-why the envelope correlation is high (+0.40 on Wyclef) while the leak is tiny. Two cheap
-consequences worth testing, in this order:
-- **De-reverb before separation** on the material that fails hardest (1960s wall-of-sound,
-  big-room ballads). A de-reverb checkpoint is already in our runner's registry — a
-  configuration change, not a new dependency. Unmeasured here; it is the first thing to measure.
-- **Take the wet voice from the "other" stem** instead of the residual bed when a track is
-  flagged: if the reverb lives in "other", that is where the subtraction should look.
-Cost: one extra pass per flagged track, no new licence.
+**3. What not to do: de-reverb before separation.** `[measured]` Recommended on inference in an
+earlier draft; measured and **withdrawn** (§7.7). Both de-reverb checkpoints in the registry are
+neutral-to-worse on our material and cost the wall-of-sound record 8–9 dB of vocal bleed. The
+mechanism the second-pass probe pointed at is still probably right — the leftover is wet voice —
+but de-reverbring the *mix* is the wrong lever for it. What is left of that idea is one
+unmeasured candidate: take the wet voice from the model's own "other" stem instead of the
+residual bed on flagged tracks.
 
-**4. For instrument-level cutting, adopt the drum split and be honest about the rest.**
-- **MDX23C DrumSep** (kick, snare, toms, hi-hat, ride, crash) — already in the registry, MIT,
-  no integration work. This is the only instrument-level cut with a usable SDR, and it feeds
-  the repo's own articulation doctrine. Cost: one model download, one flag.
+**4. Instrument-level cutting: nothing measured works yet — do not ship the drum split.**
+`[measured]` MDX23C DrumSep, which an earlier draft of this document called "already in the
+registry, MIT, one model download, one flag", is **withdrawn** (§7.7): on our records it
+partitions the mix into six named buckets that sum to the mix, with kick/snare/toms stems at
+0.01–0.15 percussive share and the vocal sitting inside them. Two corrections to that draft, both
+worth more than the original claim:
+- **It is in the runner's registry, not ours.** `audio-separator --list_models` lists it (verified:
+  `MDX23C-DrumSep-aufr33-jarredou.ckpt`, stems kick/snare/toms/hh/ride/crash). Our repo has no
+  model registry; `pipeline.separate_vocal()` is the only separator entry point and it hardcodes
+  `--single_stem vocals` and a `*vocal*` glob returning one path. A drum split needs a second
+  entry point that requests all stems and returns a dict, plus a scorer. That is roughly a
+  half-day of wiring and a bench, not one flag — and it would have been wired for nothing.
+- **Next candidate, unmeasured:** Demucs' own 4-stem drums (MIT, same registry, and the model
+  family that already beat us on three records). That is the measurement to do next, not this
+  model.
 - **Mel-Band RoFormer 6-stem** for guitar and piano — the layers exist, they score 5–7 dB, and
   they are for texture work, not for lifting a part out cleanly. Cost: nothing, same runner.
 - **SCNet** for the strategic path: MIT weights, best public numbers, and a Core ML export that
@@ -411,7 +476,7 @@ Cost: one extra pass per flagged track, no new licence.
   overlap-add glue, a bench comparison), plus a licence check on any 5/6-stem fine-tune.
 
 **5. The tracks that still fail: spend Chris's ear, not the model's.**
-`[inference]` When a track fails after steps 1–3, the honest options are (a) hand-work it in
+`[inference]` When a track fails after step 1's second opinion, the honest options are (a) hand-work it in
 **SpectraLayers Pro 12** ($349.99) — the one commercial tool reviewers put at the top of
 full-song unmixing, with a targeted "Unmix Instrument" that no open model matches; (b) run it
 through a cloud API for an A/B — **LALAL.AI Pro at $15/mo** is the cheapest way to hear whether
@@ -425,10 +490,10 @@ the wrong properties for us today: gated licence, CUDA-first, and generative. Re
 runs on Apple Silicon and someone has listened to it on 1960s material.
 
 **What this buys, in one line.** One model stays the default — not because it always wins, but
-because it wins on most records and a second opinion is cheap on the ones where it doesn't; the
-leftover voice gets attacked where it actually lives (the wet part, not the model); and the
-instrument question gets the one cut that works (drums) plus an MIT-licensed upgrade path
-(SCNet) that also fixes the licence exposure we currently carry.
+because it wins on most records and a second opinion is cheap and measured on the ones where it
+doesn't; two plausible remedies were measured and struck before anyone wired them in; and the
+instrument question gets an honest "not yet" plus an MIT-licensed upgrade path (SCNet) that would
+also fix the licence exposure we currently carry.
 
 ### What I rejected, and why
 
