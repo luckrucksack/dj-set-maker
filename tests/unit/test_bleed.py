@@ -16,7 +16,13 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from djset.surgery.bleed import bass_contamination, bleed_margin, bleed_margin_vs_mix
+from djset.surgery.bleed import (
+    bass_contamination,
+    bleed_margin,
+    bleed_margin_vs_mix,
+    leaked_content,
+    voice_likeness,
+)
 
 SR = 22050
 N = SR * 2
@@ -70,6 +76,28 @@ def test_moving_energy_into_the_bass_does_not_change_either_figure():
     # the window into the band. The effect being excluded is 12-17 dB, so the margin is the point.
     assert bassy[0] == pytest.approx(plain[0], abs=0.25), (bassy[0], plain[0])
     assert bassy[1] == pytest.approx(plain[1], abs=0.25), (bassy[1], plain[1])
+
+
+def test_voice_likeness_separates_a_voice_from_smear():
+    """The axis §7.14 says the ear is actually using: harmonic structure, not level."""
+    t = np.arange(N) / SR
+    voice = sum(np.sin(2 * np.pi * 130 * k * t) / k for k in range(1, 12)).astype(np.float32)
+    rng = np.random.default_rng(5)
+    smear = (0.3 * rng.standard_normal(N)).astype(np.float32)
+    assert voice_likeness(voice, SR).voiced_share > 0.6
+    assert voice_likeness(smear, SR).voiced_share < 0.1
+
+
+def test_leaked_content_returns_what_the_bed_explains():
+    """The contamination, as audio: a stem that keeps a known share of the bed gives it back."""
+    rng = np.random.default_rng(9)
+    bed = _band(600, 1000, 0.2, 4)
+    stem = _band(1800, 2600, 0.2, 5) + 0.3 * bed
+    leaked = leaked_content(bed, stem)
+    corr = float(np.corrcoef(leaked, bed)[0, 1])
+    assert corr > 0.8, corr
+    # And its level is the leak's level, not the stem's: ~0.3 of the bed against a 0.2 lead.
+    assert -20.0 < 20 * np.log10(np.sqrt(np.mean(leaked**2)) / np.sqrt(np.mean(stem**2))) < -3.0
 
 
 def test_the_bass_axis_sees_what_the_bleed_axis_cannot():

@@ -748,6 +748,48 @@ somewhere else is measuring itself; normalise before you threshold.* It did not 
 check is now in the code and in the tests, so the next stem that moves its energy around will be
 caught by arithmetic rather than by an afternoon of listening.
 
+### 7.14 The ear counts voices, the probe counts energy — and the difference is 17 dB of unvoiced smear
+
+`[measured]` §7.13 ruled out bookkeeping and left the harder question standing: the 12 dB is real,
+in-band, and the only listener cannot hear it. If the probe is measuring something true, what is
+the ear counting that the probe is not?
+
+**Hypothesis.** `bleed_db` counts energy in 300–5000 Hz. The ear counts *voices*. A residual can
+carry a lot of voice-band energy and not read as another voice at all, if it is broadband smear
+rather than harmonic structure — and then 12 dB less of it changes nothing a listener can name.
+
+**Measured, both stems, no new separation** (mix and stems on disk, `librosa.pyin` for f0):
+
+| | shipped | second (htdemucs_ft) |
+|---|---|---|
+| stem, share of loud frames voiced | 0.348 | 0.349 |
+| residual (`mix − stem`) level, 300–5000 Hz | −29.6 dBFS | −29.9 dBFS |
+| residual, share of loud frames voiced | 0.004 | 0.007 |
+| **contamination inside the stem**, level under the stem | **−8.0 dB** | **−25.6 dB** |
+| contamination, share of loud frames voiced | **0.067** | **0.028** |
+| contamination, mean voiced probability | 0.129 | 0.061 |
+
+**Confirmed, and the residual version of the test cannot show it.** The two residuals are
+indistinguishable — same level, same absence of voice — because `mix − stem` *is* the accompaniment
+in both cases, and an accompaniment is not voiced either way. The quantity that differs is the
+contamination *inside* the stem: the part of the stem the bed explains, resynthesised
+(`bleed.leaked_content`). There the difference is 17.6 dB of level and almost nothing of voice:
+6.7 % voiced frames against 2.8 %, mean voiced probability 0.13 against 0.06, under a stem that is
+35 % voiced because it is a voice. **The ear was right.** Seventeen decibels of unvoiced
+accompaniment smear is not a second voice, it is a timbre, and a timbre 8 dB under a continuous
+vocal is what "slightly fuller" sounds like.
+
+**A defect found on the way, and removed rather than papered over.** The A/B bench scored each stem
+against the *other* stem as its "chance floor" (`score_stem(mix, voc_a, voc_b)`), so the floor it
+printed was the same performance in the same key — which tracks `bleed_db` by construction (−12.2
+against −13.1, −25.6 against −24.9) and reads like a null without being one. A real floor needs a
+*different record's* vocal. The bench now reports no floor, because it has one record, and says so.
+
+**What this adds to the instrument.** `bleed.voice_likeness()` and `bleed.leaked_content()` — the
+contamination's level and its share of voiced frames. Both are recorded in `<slug>.decision.json`
+alongside the three dB figures. Neither acts on anything: a metric that has now been wrong about
+the only verdict we have does not get to spend 76 s.
+
 ## 8. Recommendation
 
 Ranked by what to do first, with the cost of each.
@@ -763,32 +805,44 @@ the bass penalty does not exceed the gain** (§7.11). Three of the four failing 
 the band we measure, and every one of those brings bass with it, so under the two-axis rule none of
 them is promoted. Cost: one extra 76 s pass on flagged tracks, and no new licence (Demucs is MIT).
 
-**This recommendation is weaker than it was an hour ago, and the reason is §7.11 and §7.12**: the
-rule that looked like a fix was reading half the artefact, and then the ear that matters heard both
-halves and shrugged. The honest summary of the second opinion today is that it is a **diagnostic**
-that tells you *which* model fails a record and *how* — not a repair, and not a gate. It is
-**opt-in** (`second_opinion=False` by default) because a 12 dB measurement he cannot hear is a
-measurement about a metric. §7.13 then went back and proved that measurement is not an artefact —
-the gap survives every normalisation, and widens on the one reference the stem cannot move — so
-"he cannot hear it" is not a story about a broken number. It is the number working and the ear
-declining the trade.
+**The −17 dB flag is demoted from a trigger to a note in the report, and the reason is the whole of
+§7.11–§7.14.** It was built to spend 76 s per clip fixing something the only listener cannot hear:
+the difference it fires on is real (it survives every normalisation, and widens on the reference the
+stem cannot move), it is in-band, it is 17 dB of contamination — and it is *unvoiced* smear, so the
+ear files it as timbre rather than as a second voice (§7.14). A trigger that fires on a difference
+the listener cannot name is a tax on the machine, not a repair. So:
+
+- **Scored on every stem, always.** Four figures now: `bleed_db`, `leak_share_db`,
+  `contamination_db`, `contamination_voiced` — plus bass. Free, read from files already on disk.
+- **Recorded, never acted on.** `flagged` stays in `<slug>.decision.json` as a note. Nothing selects
+  on it: `second_opinion=True` runs the second model on the record the caller asked about, whatever
+  the dB says, and the two-axis promotion rule still guards the swap.
+- **Off by default** (`second_opinion=False`), because a second opinion is a diagnostic that tells
+  you *which* model fails a record and *how*, not a repair.
+
+**What would earn the flag back its trigger:** verdicts. One record has been heard and the flag
+disagreed with it. The ledger is where that calibration accumulates, and the anti-overfit rule
+(~20 verdicts) stands. Until then, the honest line is the one the ear already gave us: the number
+is true and the difference is not worth 76 s.
 
 **Wired, and all three scores are free.** `[measured]` `pipeline.separate_vocal()` now does this
 itself: it scores the stem it just produced on **three** figures — bleed (`mix - stem` against the
 stem, the repo's own probe), the same duplication against the *mix's* voice band
 (`bleed_margin_vs_mix`, the reference §7.13 shows cannot be gamed by energy relocation), and bass
-contamination (`bass_contamination`, the same shared-energy fit, banded below 150 Hz) — flags bleed over `FLAG_BLEED_DB = -17 dB` (ten dB above the −26…−29 dB chance
-floor measured across 14 track/model pairs), and — **only when the caller passes
-`second_opinion=True`** — re-runs the flagged ones under `htdemucs_ft` and promotes the alt only
-when `bass_penalty_db <= bleed_gain_db + BASS_TRADE_SLACK_DB` (0 dB, break-even). The flag needs
+contamination (`bass_contamination`, the same shared-energy fit, banded below 150 Hz), plus the
+contamination's level and its share of voiced frames (§7.14). `FLAG_BLEED_DB = -17 dB` is still
+computed and still recorded, and no longer selects anything. **Only when the caller passes
+`second_opinion=True`** does it re-run the second model — on the record asked for — and promote the
+alt only when `bass_penalty_db <= bleed_gain_db + BASS_TRADE_SLACK_DB` (0 dB, break-even). The flag needs
 **no extra separator pass**, which was the design constraint: the score reads the mixture and the
 stem, both already on disk, so the report is free and the action is what costs 76 s. The decision is written to `<slug>.decision.json`
 and appended to `separation-decisions.jsonl`, so the model that produced a stem stays auditable
 and the run is re-runnable. On the real records: Wyclef scores −13.12 dB (flagged) → Demucs
-−25.02 → Demucs kept; Pale Blue Eyes scores −32.34 dB (not flagged) → one pass. Since §7.12 the
-first of those only happens when asked — and §7.13 measured that the kept stem really is 17 dB
-cleaner on the reference that cannot be gamed, which is exactly why it is worth stating that
-Chris heard no difference. The promotion is right about the audio and irrelevant to the verdict. Both match the
+−25.02, 17.6 dB less contamination → and 6.7 % voiced against 2.8 %, which is to say no voice
+either way; Pale Blue Eyes scores −32.34 dB (not flagged) → one pass. The first of those only
+happens when asked. §7.13 and §7.14 together are the reason the doc records the whole chain rather
+than the verdict: the difference is real, it is large, and it is not the difference a listener
+hears — so the flag is a note and the second opinion is a diagnostic. Both match the
 bench numbers in §7.5, and the threshold is overridable per call or by
 `DJSET_SEPARATION_FLAG_DB`.
 

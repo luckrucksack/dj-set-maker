@@ -31,6 +31,12 @@ What this cannot measure
 There is no reference for the instrumental as it would have been, so this cannot say how
 much legitimate content went with the bleed. The envelope gate bounds the damage in time,
 not in spectrum. The honest check remains Chris's ears on an A/B render.
+
+And it counts energy, not voices — which turned out to be the whole story. A stem 17 dB
+cleaner by every normalisation was inaudible to the one listener, because the contamination
+it removed was unvoiced accompaniment smear rather than a recognisable voice (7.14).
+:func:`leaked_content` and :func:`voice_likeness` ask that second question; they explain a
+verdict, they never produce one.
 """
 
 from __future__ import annotations
@@ -43,9 +49,13 @@ from .spectral import StftConfig, band_matrix, erb_bands, stft
 
 __all__ = [
     "BleedReport",
+    "VoiceLikeness",
     "bass_contamination",
     "bleed_margin",
+    "bleed_margin_vs_mix",
     "chance_floor",
+    "leaked_content",
+    "voice_likeness",
     "vocal_band",
 ]
 
@@ -186,6 +196,81 @@ def bleed_margin_vs_mix(
     leaked = float((coherence * srr).sum())
     mix_band = float((np.abs(stft(b + r, cfg)[sel]) ** 2).mean(axis=1).sum())
     return _db(leaked, mix_band)
+
+
+
+
+@dataclass(frozen=True)
+class VoiceLikeness:
+    """How much of a signal reads as *a voice*, as opposed to energy in the voice band."""
+
+    voiced_share: float
+    """Share of loud frames whose f0 estimate is confident (voiced probability > 0.5)."""
+    mean_voiced_prob: float
+    """Mean voiced probability over loud frames; 0 is noise, ~0.9 is clean speech."""
+    f0_median_hz: float | None
+
+
+def voice_likeness(
+    signal: np.ndarray, sample_rate: int, *, fmin: float = 60.0, fmax: float = 500.0
+) -> VoiceLikeness:
+    """Measure whether a signal is *voiced*, not merely loud in the vocal band.
+
+    This exists because a bleed dB and an ear disagree, and the disagreement is not an error
+    either side makes. Measured on Wyclef Jean (docs/separation-sota.md 7.14): the shipped stem
+    carries 9.1 dB-under-the-voice of accompaniment residue, the second opinion 25.6 dB under — a
+    16 dB difference in energy — and *neither* residue is voiced (7.0 % and 2.2 % of loud frames,
+    mean voiced probability 0.11 and 0.05). The ear counts voices; :func:`bleed_margin` counts
+    energy. When the two disagree about a difference this size, this is the number that explains
+    the verdict.
+    """
+    import librosa
+
+    y = np.asarray(signal, dtype=np.float32)
+    if y.ndim > 1:
+        y = y.mean(axis=1)
+    if y.size < 2048:
+        return VoiceLikeness(0.0, 0.0, None)
+    f0, _voiced, prob = librosa.pyin(
+        y, fmin=fmin, fmax=fmax, sr=sample_rate, frame_length=2048, hop_length=512
+    )
+    prob = np.nan_to_num(prob, nan=0.0)
+    rms = librosa.feature.rms(y=y, frame_length=2048, hop_length=512)[0]
+    loud = rms > rms.max() * 10 ** (-30 / 20)
+    if not loud.any():
+        return VoiceLikeness(0.0, 0.0, None)
+    median = float(np.nanmedian(f0)) if np.isfinite(f0).any() else None
+    return VoiceLikeness(
+        voiced_share=round(float((prob > 0.5)[loud].mean()), 4),
+        mean_voiced_prob=round(float(prob[loud].mean()), 4),
+        f0_median_hz=None if median is None else round(median, 1),
+    )
+
+
+def leaked_content(
+    bed: np.ndarray, vocals: np.ndarray, *, cfg: StftConfig | None = None
+) -> np.ndarray:
+    """The part of the stem that the residual bed explains — the contamination, as audio.
+
+    ``bleed_margin`` collapses this to one number; this returns the signal so it can be asked a
+    different question: *is the contamination a voice, or is it smear?* Per bin, the stem's content
+    is projected onto the bed (``<S·B*>/<|B|²>``) and resynthesised, so what comes back is the
+    accompaniment that came through the separation, at its own level and with its own character.
+    """
+    import librosa
+
+    cfg = cfg or StftConfig()
+    s, b = _as2d(vocals), _as2d(bed)
+    n = min(s.shape[0], b.shape[0])
+    mono_s = s[:n].mean(axis=1).astype(np.float32)
+    mono_b = b[:n].mean(axis=1).astype(np.float32)
+    S = librosa.stft(mono_s, n_fft=cfg.n_fft, hop_length=cfg.hop)
+    B = librosa.stft(mono_b, n_fft=cfg.n_fft, hop_length=cfg.hop)
+    transfer = (S * np.conj(B)).mean(axis=1) / ((np.abs(B) ** 2).mean(axis=1) + _EPS)
+    return librosa.istft(
+        transfer[:, None] * B, hop_length=cfg.hop, length=len(mono_s)
+    ).astype(np.float32)
+
 
 
 def chance_floor(

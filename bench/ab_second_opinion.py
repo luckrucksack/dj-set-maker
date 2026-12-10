@@ -89,6 +89,12 @@ def score_stem(mix: np.ndarray, stem: np.ndarray, other: np.ndarray | None) -> d
     report = bleed.analyse(bed, stem[:n], other_vocals=other)
     out = report.as_dict()
     out["leak_share_db"] = round(float(bleed.bleed_margin_vs_mix(bed, stem[:n])), 2)
+    leaked = bleed.leaked_content(bed, stem[:n])
+    stem_rms = float(np.sqrt(np.mean(stem[:n].mean(axis=1) ** 2)))
+    out["contamination_db"] = round(
+        float(20 * np.log10(max(float(np.sqrt(np.mean(leaked**2))), 1e-12) / max(stem_rms, 1e-12))), 2
+    )
+    out["contamination_voiced"] = bleed.voice_likeness(leaked, 44100).voiced_share
     return out
 
 
@@ -235,13 +241,19 @@ def main() -> int:
         voc_a = _load(shipped)
         voc_b = _load(second)
         n = min(len(mix), len(voc_a), len(voc_b))
-        score_a = score_stem(mix[:n], voc_a[:n], voc_b[:n])
-        score_b = score_stem(mix[:n], voc_b[:n], voc_a[:n])
+        # No chance floor here: the only other vocal on hand is the sibling stem of the *same*
+        # performance, which correlates with the bed by construction and returns a number that
+        # tracks bleed_db rather than a null. A real floor needs a different record's vocal, and
+        # this bench has one record.
+        score_a = score_stem(mix[:n], voc_a[:n], None)
+        score_b = score_stem(mix[:n], voc_b[:n], None)
         for tag, s in (("shipped", score_a), (args.second_model, score_b)):
             chance = s.get("chance_db")
             chance_text = "n/a" if chance is None else f"{chance:+.1f}"
             print(f"  {tag:22s} bleed {s['bleed_db']:+.1f} dB (chance {chance_text}), "
-                  f"leak share {s.get('leak_share_db', float('nan')):+.1f} dB vs mix")
+                  f"leak share {s.get('leak_share_db', float('nan')):+.1f} dB vs mix, "
+                  f"contamination {s.get('contamination_db', float('nan')):+.1f} dB "
+                  f"({s.get('contamination_voiced', float('nan')):.1%} voiced)")
 
         if args.stems_only:
             delivered = deliver_stems(out_dir, name, {"shipped": shipped, "second": second},

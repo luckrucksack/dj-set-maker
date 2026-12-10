@@ -92,13 +92,23 @@ def test_flagged_stem_takes_the_second_opinion_and_keeps_the_cleaner(bench, tmp_
     assert np.allclose(kept, bench["tone"] * 0.97, atol=1e-5)
 
 
-def test_clean_stem_is_never_re_run(bench, tmp_path):
+def test_a_clean_stem_is_not_re_run_unless_asked(bench, tmp_path):
+    """The default is one pass (7.12); what keeps the cost away is the default, not the flag."""
     bench["keep"][pipeline.MODEL_DEFAULT] = 0.995
     got = _run(bench, tmp_path)
     assert got["flagged"] is False
     assert bench["calls"] == [pipeline.MODEL_DEFAULT]
     assert got["second_opinion"]["alt_model"] is None
     assert got["model"] == pipeline.MODEL_DEFAULT
+
+
+def test_the_flag_is_a_note_so_asking_scores_every_record(bench, tmp_path):
+    """Since 7.14 the flag does not select: the difference it fires on is real and inaudible, so an
+    opt-in second opinion runs on the record asked for, whatever the dB says."""
+    bench["keep"][pipeline.MODEL_DEFAULT] = 0.995  # clean by any measure: not flagged
+    got = _run(bench, tmp_path, second_opinion=True)
+    assert got["flagged"] is False
+    assert pipeline.SECOND_OPINION_MODEL in bench["calls"]
 
 
 def test_a_worse_second_opinion_does_not_replace_the_stem(bench, tmp_path):
@@ -124,6 +134,10 @@ def test_the_decision_is_written_beside_the_stem_and_logged(bench, tmp_path):
     # Both references travel with the decision, so a later reader can tell a stem that got clean
     # from a stem that moved its energy: docs/separation-sota.md 7.13.
     assert {"leak_share_db", "alt_leak_share_db"} <= set(recorded)
+    # The axis that predicts the ear travels with the decision too: contamination level and how
+    # much of it is voiced (docs/separation-sota.md 7.14).
+    assert {"contamination_db", "contamination_voiced",
+            "alt_contamination_db", "alt_contamination_voiced"} <= set(recorded)
     log = (tmp_path / "stems" / pipeline.DECISION_LOG).read_text().strip().splitlines()
     assert len(log) == 1 and json.loads(log[0])["slug"] == "mix"
 

@@ -61,7 +61,13 @@ import soundfile as sf
 
 from djset.core.camelot import compatible_keys, wheel_distance
 from djset.mashup.build import Clock, Layer, MashupSpec, build_mashup, duck_gain, robust_clock
-from djset.surgery.bleed import bass_contamination, bleed_margin, bleed_margin_vs_mix
+from djset.surgery.bleed import (
+    bass_contamination,
+    bleed_margin,
+    bleed_margin_vs_mix,
+    leaked_content,
+    voice_likeness,
+)
 
 __all__ = [
     "MODEL_CLAUSE",
@@ -398,9 +404,17 @@ def _stem_scores(mix_wav: Path, vocal_wav: Path) -> dict[str, float]:
         raise SeparatorUnavailable(f"{Path(vocal_wav).name} is empty")
     bed = mix[:n] - voc[:n]
     share, bass_db = bass_contamination(bed, voc[:n])
+    leaked = leaked_content(bed, voc[:n])
+    stem_level = float(np.sqrt(np.mean(voc[:n].mean(axis=1) ** 2)))
+    leak_level = float(np.sqrt(np.mean(leaked**2)))
+    likeness = voice_likeness(leaked, 44100)
     return {
         "bleed_db": float(bleed_margin(bed, voc[:n])),
         "leak_share_db": float(bleed_margin_vs_mix(bed, voc[:n])),
+        "contamination_db": float(
+            20 * np.log10(max(leak_level, 1e-12) / max(stem_level, 1e-12))
+        ),
+        "contamination_voiced": float(likeness.voiced_share),
         "bass_share": float(share),
         "bass_db": float(bass_db),
     }
@@ -496,19 +510,28 @@ def separate_vocal(
             "flag_db": threshold,
             "bleed_db": round(bleed, 2),
             "leak_share_db": round(scores["leak_share_db"], 2),
+            "contamination_db": round(scores["contamination_db"], 2),
+            "contamination_voiced": round(scores["contamination_voiced"], 4),
             "bass_share": round(scores["bass_share"], 3),
             "bass_db": round(scores["bass_db"], 2),
+            # A note, not a trigger. The flag fired on a real 12 dB difference that the one listener
+            # could not hear (docs/separation-sota.md 7.14), so it is recorded for the audit trail
+            # and nothing acts on it.
             "flagged": bleed > threshold,
             "alt_model": None,
             "alt_bleed_db": None,
             "alt_leak_share_db": None,
+            "alt_contamination_db": None,
+            "alt_contamination_voiced": None,
             "alt_bass_share": None,
             "alt_bass_db": None,
             "winner": model,
             "kept": "first",
             "refused": None,
         }
-        if second_opinion and decision["flagged"]:
+        if second_opinion:
+            # No flag gate: the flag is a note now (see the decision dict above), so asking for a
+            # second opinion means scoring one on every record, not only on the ones a dB picked.
             alt_dir = tmp_dir / "alt"
             _separator_call(SECOND_OPINION_MODEL, wav, alt_dir)
             alt = _vocal_stem(alt_dir, SECOND_OPINION_MODEL)
@@ -518,6 +541,8 @@ def separate_vocal(
             decision["alt_model"] = SECOND_OPINION_MODEL
             decision["alt_bleed_db"] = round(alt_bleed, 2)
             decision["alt_leak_share_db"] = round(alt_scores["leak_share_db"], 2)
+            decision["alt_contamination_db"] = round(alt_scores["contamination_db"], 2)
+            decision["alt_contamination_voiced"] = round(alt_scores["contamination_voiced"], 4)
             decision["alt_bass_share"] = round(alt_scores["bass_share"], 3)
             decision["alt_bass_db"] = round(alt_bass, 2)
             cleaner = alt_bleed < bleed
