@@ -31,6 +31,7 @@ def bench(tmp_path, monkeypatch):
 
     state: dict[str, Any] = {
         "keep": {pipeline.MODEL_DEFAULT: 0.55, pipeline.SECOND_OPINION_MODEL: 0.97},
+        "bass": {},
         "calls": [],
         "stems": [],
         "tone": None,
@@ -58,8 +59,14 @@ def bench(tmp_path, monkeypatch):
         state["stems"].append(stem)
         stem_dir.mkdir(parents=True, exist_ok=True)
         keep = state["keep"].get(model, 0.9)
+        audio = state["tone"] * keep
+        bass_amp = state["bass"].get(model, 0.0)
+        if bass_amp:
+            n = len(audio)
+            t = np.arange(n) / SR
+            audio = audio + (bass_amp * np.sin(2 * np.pi * 60.0 * t))[:, None]
         sf.write(str(stem_dir / f"src_({stem})_{Path(model).stem}.wav"),
-                 (state["tone"] * keep).astype(np.float32), SR, subtype="FLOAT")
+                 audio.astype(np.float32), SR, subtype="FLOAT")
 
     monkeypatch.setattr(pipeline, "_decode_to_wav", decode)
     monkeypatch.setattr(pipeline, "_separator_call", separator)
@@ -158,3 +165,33 @@ def test_the_flag_threshold_is_an_argument_then_an_env_var(bench, tmp_path, monk
     monkeypatch.setenv("DJSET_SEPARATION_FLAG_DB", "not-a-number")
     with pytest.raises(ValueError, match="DJSET_SEPARATION_FLAG_DB"):
         _run(bench, tmp_path, name="c")
+
+
+def test_a_cleaner_stem_that_brings_the_bass_line_is_refused(bench, tmp_path):
+    """The measured failure: cleaner in the vocal band, dirtier below 150 Hz.
+
+    Bleed is fitted over the vocal band, so a stem can win on it while carrying the bed's bass.
+    Both axes are scored, and a promotion needs both — otherwise the branch hands back a vocal with
+    the record's bass glued into it and calls it cleaner.
+    """
+    bench["bass"][pipeline.SECOND_OPINION_MODEL] = 0.20
+    got = _run(bench, tmp_path)
+    assert got["flagged"] is True
+    alt = got["second_opinion"]
+    assert alt["alt_bleed_db"] < got["bleed_db"], "the alt must still win on bleed"
+    assert alt["alt_bass_db"] > alt["bass_db"], "the alt must carry more bass"
+    assert alt["refused"] == "bass"
+    assert alt["bass_penalty_db"] > alt["bleed_gain_db"], "the trade has to be a loss to be refused"
+    assert alt["kept"] == "first"
+    assert got["model"] == pipeline.MODEL_DEFAULT
+    kept, _ = sf.read(got["path"], dtype="float32")
+    assert np.allclose(kept, bench["tone"] * 0.55, atol=1e-5), "the bassy stem must not be on disk"
+
+
+def test_the_bass_tolerance_is_a_dial_not_a_law(bench, tmp_path, monkeypatch):
+    """Raise it and the same trade is allowed: the rule is a threshold, the evidence is the doc."""
+    bench["bass"][pipeline.SECOND_OPINION_MODEL] = 0.20
+    monkeypatch.setattr(pipeline, "BASS_TRADE_SLACK_DB", 100.0)
+    got = _run(bench, tmp_path)
+    assert got["second_opinion"]["kept"] == "second_opinion"
+    assert got["model"] == pipeline.SECOND_OPINION_MODEL

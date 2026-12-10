@@ -541,9 +541,14 @@ flag: High Horse vs. Doly.
 
 | | shipped | htdemucs_ft | delta |
 |---|---|---|---|
-| bleed | −15.5 dB | −14.1 dB | **+1.4 dB (worse)** |
+| bleed (vocal band) | −15.48 dB | −13.97 dB | **+1.51 dB (worse)** |
+| bass share of shared energy | 5.0 % | 24.4 % | +19.4 pts |
+| bass level | −30.92 dB | −21.50 dB | **+9.42 dB (worse)** |
 | loudness | −13.02 LUFS | −13.01 LUFS | — |
 | true peak | −1.0 dBTP | −1.0 dBTP | — |
+
+**The refused stem was also the bassier one** — the refusal was right for two reasons, not one,
+and that is the subject of §7.11.
 
 **The second opinion loses here**, and the branch does the thing it was built to do: it separates
 the alt, measures it, compares, and keeps the first stem. So the pair is a *null with different
@@ -557,12 +562,15 @@ loudness-matched:
 
 | | shipped | htdemucs_ft |
 |---|---|---|
-| bleed | −13.1 dB | −24.9 dB |
+| bleed (vocal band) | −13.12 dB | −24.95 dB |
+| bass share of shared energy | 11.2 % | **57.7 %** |
+| bass level | −30.54 dB | **−18.59 dB** |
 | loudness | −16.44 LUFS | −16.44 LUFS |
 | true peak | −1.13 dBTP | −1.00 dBTP |
 
-**11.8 dB.** Both files are the same 30 s of the same preview at the same loudness behind the same
-ceiling.
+**11.8 dB cleaner in the band we measure, 12.0 dB dirtier in the band we do not.** Both files are
+the same 30 s of the same preview at the same loudness behind the same ceiling. §7.11 is what that
+means.
 
 **A lesson the first attempt taught.** Matching both stems to −13 LUFS independently left them 1.4
 LU apart: a vocal stem is peaky, so each hit the ceiling by a different amount and the *quieter*
@@ -570,6 +578,59 @@ one was no longer matched — an A/B about gain wearing an A/B's clothes. Loudne
 ceiling has to be solved for both files at once (take the headroom the louder peak needs, lower the
 target for both). That is now what `deliver_stems` does, and it is the kind of bug that makes a
 listening test lie in the direction of the louder file.
+
+### 7.11 The headline metric is band-limited, and the model that wins on it loses on the axis it does not score
+
+`[measured]` `bleed_db` is fitted over the vocal band. `bass_share` and `bass_db` are a *separate*
+axis by design — `djset/surgery/bleed.py` says so in the function that computes them: rhythm-section
+content appearing in both stems "is not bleed of the voice and a suppressor aimed at it would be
+cutting the bed's own bass." The flag in `separate_vocal()` read `bleed_db` alone. That combination
+is a hole, and the A/B walked straight into it.
+
+Four records, both models, same 30 s clip:
+
+| record | bleed first → alt | Δbleed | bass share first → alt | bass level first → alt | Δbass | swap fires? |
+|---|---|---|---|---|---|---|
+| Wyclef Jean — Wish You Were Here | −13.12 → −24.95 | **−11.83** | 11.2 % → 57.7 % | −30.54 → −18.59 | **+11.95** | yes |
+| Bob Marley — Kinky Reggae | −11.98 → −17.88 | **−5.90** | 0.2 % → 47.2 % | −47.24 → −23.79 | **+23.45** | yes |
+| Big Bad Voodoo Daddy — When It Comes to Love | −13.06 → −12.39 | +0.67 | 1.6 % → 2.3 % | −29.82 → −28.06 | +1.76 | no |
+| Daniel Johnston — High Horse | −15.48 → −13.97 | +1.51 | 5.0 % → 24.4 % | −30.92 → −21.50 | +9.42 | no |
+
+Two statements the data supports and one it does not:
+
+1. **4 of 4: the second opinion raises bass contamination.** Not one record where Demucs arrives
+   without more low end in the vocal stem. That is a property of the model, not of a record.
+2. **2 of 2: when the swap fires, the bass penalty is at least as large as the bleed gain** —
+   +23.5 dB against 5.9 dB on Marley, +11.95 against 11.83 on Wyclef. So the 11.8 dB headline on
+   Wyclef is *bought*: the stem gets 11.8 dB cleaner in the vocal band and 12.0 dB dirtier below
+   150 Hz, where more than half of everything it shares with the residual now sits. In a mashup
+   that is not a cosmetic difference — the lead's stem is fighting the bed's own bass line.
+3. **What the data does not support is a number.** Four records cannot calibrate a threshold, so the
+   rule is break-even rather than a magic constant: **promote only when the bass penalty does not
+   exceed the bleed gain** (`BASS_TRADE_SLACK_DB = 0`). Break-even is a boundary, not an invention.
+   On these records it refuses both promotions, and so would a stricter "no bass regression at all"
+   rule — the outcome is not sensitive to where the dial sits between those two, which is the
+   strongest thing that can be said with four points.
+
+**The consequence, stated plainly:** on our material the second opinion currently promotes nothing.
+It is a **diagnostic**, not a fix — it tells you a record separated badly, and both models fail it in
+different places. §8.1's recommendation is amended accordingly.
+
+**Where this is close, and honest about it.** Wyclef sits **0.12 dB** on the wrong side of
+break-even — inside the fit's own noise. Marley is 17 dB past it, so the direction is not in doubt,
+but the Wyclef verdict would flip on a slightly better fit. It is a knife-edge call and it is
+recorded as one.
+
+**The next cheap measurement** (not run tonight): the contamination is concentrated below 150 Hz, so
+a high-pass on the *alt* stem at 120–150 Hz may recover the win without touching the voice — the
+alt stem's shared energy is 57.7 % bass, which means most of the damage is in a band a filter can
+reach. If that works, the trade-off disappears and the second opinion becomes useful again. If it
+does not, the vocal's own low end is in there and the answer is the ear's.
+
+**A caveat about the A/B's chance column.** In `bench/ab_second_opinion.py` the chance floor comes
+from a single other vocal, so it reads −13.5 dB (High Horse) and −12.2 dB (Wyclef) — *not*
+comparable to the −26…−29 dB batch floor in §7.9, which is built from fourteen pairs. The bleed
+numbers are comparable and match the batch exactly; the chance numbers in the A/B reports are not.
 
 ## 8. Recommendation
 
@@ -581,15 +642,21 @@ clip — is **12.0 dB cleaner on Wyclef Jean, 5.9 dB on Bob Marley, 3.7 dB on Ne
 0.7 dB *worse* on Big Bad Voodoo Daddy, while losing 6.5 dB on Sweet Jane (§7.5, §7.7). So the
 rule is mechanical, not a preference: separate with the shipped model, score the stem it just
 produced with the repo's own bleed probe, and when a track lands more than ~10 dB above its
-chance floor, separate it again with `htdemucs_ft` and **keep whichever stem scores cleaner**. Three of the four
-failing records are fixed by that and the fourth is unchanged. Cost: one extra 76 s pass on
-flagged tracks, and no new licence (Demucs is MIT).
+chance floor, separate it again with `htdemucs_ft` and **promote it only if it wins on bleed and
+the bass penalty does not exceed the gain** (§7.11). Three of the four failing records improve on
+the band we measure, and every one of those brings bass with it, so under the two-axis rule none of
+them is promoted. Cost: one extra 76 s pass on flagged tracks, and no new licence (Demucs is MIT).
 
-**Wired, and the flag is free.** `[measured]` `pipeline.separate_vocal()` now does this itself:
-it scores the stem it just produced (`mix - stem` against the stem, the repo's own bleed probe),
-flags it over `FLAG_BLEED_DB = -17 dB` — ten dB above the −26…−29 dB chance floor measured across
-14 track/model pairs — re-runs only the flagged ones under `htdemucs_ft`, and keeps the cleaner
-bed. The flag needs **no extra separator pass**, which was the design constraint: the score reads
+**This recommendation is weaker than it was an hour ago, and the reason is §7.11**: the rule that
+looked like a fix was reading half the artefact. The honest summary of the second opinion today is
+that it is a diagnostic that tells you *which* model fails a record and *how* — not a repair.
+
+**Wired, and both scores are free.** `[measured]` `pipeline.separate_vocal()` now does this
+itself: it scores the stem it just produced on **two** axes — bleed (`mix - stem` against the stem,
+the repo's own probe) and bass contamination (`bass_contamination`, the same shared-energy fit,
+banded below 150 Hz) — flags bleed over `FLAG_BLEED_DB = -17 dB` (ten dB above the −26…−29 dB chance
+floor measured across 14 track/model pairs), re-runs only the flagged ones under `htdemucs_ft`, and
+promotes the alt only when `bass_penalty_db <= bleed_gain_db + BASS_TRADE_SLACK_DB` (0 dB, break-even). The flag needs **no extra separator pass**, which was the design constraint: the score reads
 the mixture and the stem, both already on disk. The decision is written to `<slug>.decision.json`
 and appended to `separation-decisions.jsonl`, so the model that produced a stem stays auditable
 and the run is re-runnable. On the real records: Wyclef scores −13.12 dB (flagged) → Demucs

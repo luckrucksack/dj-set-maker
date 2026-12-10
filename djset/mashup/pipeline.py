@@ -61,7 +61,7 @@ import soundfile as sf
 
 from djset.core.camelot import compatible_keys, wheel_distance
 from djset.mashup.build import Clock, Layer, MashupSpec, build_mashup, duck_gain, robust_clock
-from djset.surgery.bleed import bleed_margin
+from djset.surgery.bleed import bass_contamination, bleed_margin
 
 __all__ = [
     "MODEL_CLAUSE",
@@ -120,6 +120,15 @@ SECOND_OPINION_CLAUSE = (
 #: -29 dB, so -17 dB is roughly ten dB of margin above the null: a stem that scores there has
 #: audible voice left in its bed. Override with ``DJSET_SEPARATION_FLAG_DB``.
 FLAG_BLEED_DB = -17.0
+
+#: The second opinion has to pay for itself in the same units: a bass penalty (dB) no larger than
+#: the bleed gain (dB). Break-even is the natural boundary, not an invented constant — a swap that
+#: trades 6 dB of bleed for 23 dB of bass is a loss however you set the dial. Measured on the four
+#: records where both models were scored: the second opinion raised ``bass_db`` every time, and on
+#: both records where it won on bleed the penalty was at least as large as the gain (Wyclef:
+#: -11.8 dB bleed for +12.0 dB bass, i.e. 0.1 dB on the wrong side of break-even; Marley: -5.9 for
+#: +23.5). See docs/separation-sota.md 7.11. Raise the slack only for a trade an ear has approved.
+BASS_TRADE_SLACK_DB = 0.0
 
 #: Where the per-stem decision record goes, and the append-only log beside it.
 DECISION_SUFFIX = ".decision.json"
@@ -372,6 +381,21 @@ def _stem_bleed_db(mix_wav: Path, vocal_wav: Path) -> float:
     return float(bleed_margin(mix[: n] - voc[: n], voc[: n]))
 
 
+def _stem_bass(mix_wav: Path, vocal_wav: Path) -> tuple[float, float]:
+    """``(share, dB)`` of the energy shared between a stem and its residual that sits below 150 Hz.
+
+    The axis ``bleed_margin`` cannot see: it is fitted over the vocal band, so a stem that keeps the
+    bed's bass line scores clean and sounds dirty. Cheap in the same way — reads two files already
+    on disk, no extra separator pass.
+    """
+    mix, _ = sf.read(str(mix_wav), dtype="float32", always_2d=True)
+    voc, _ = sf.read(str(vocal_wav), dtype="float32", always_2d=True)
+    n = min(len(mix), len(voc))
+    if n == 0:
+        raise SeparatorUnavailable(f"{Path(vocal_wav).name} is empty")
+    return bass_contamination(mix[: n] - voc[: n], voc[: n])
+
+
 def separate_vocal(
     src: str | Path,
     *,
@@ -433,28 +457,49 @@ def separate_vocal(
         _separator_call(model, wav, stem_dir)
         shutil.move(str(_vocal_stem(stem_dir, model)), out)
         bleed = _stem_bleed_db(wav, out)
+        share, bass_db = _stem_bass(wav, out)
         decision: dict[str, Any] = {
             "slug": slug,
             "requested_model": model,
             "flag_db": threshold,
             "bleed_db": round(bleed, 2),
+            "bass_share": round(share, 3),
+            "bass_db": round(bass_db, 2),
             "flagged": bleed > threshold,
             "alt_model": None,
             "alt_bleed_db": None,
+            "alt_bass_share": None,
+            "alt_bass_db": None,
             "winner": model,
             "kept": "first",
+            "refused": None,
         }
         if second_opinion and decision["flagged"]:
             alt_dir = tmp_dir / "alt"
             _separator_call(SECOND_OPINION_MODEL, wav, alt_dir)
             alt = _vocal_stem(alt_dir, SECOND_OPINION_MODEL)
             alt_bleed = _stem_bleed_db(wav, alt)
+            alt_share, alt_bass = _stem_bass(wav, alt)
             decision["alt_model"] = SECOND_OPINION_MODEL
             decision["alt_bleed_db"] = round(alt_bleed, 2)
-            if alt_bleed < bleed:
+            decision["alt_bass_share"] = round(alt_share, 3)
+            decision["alt_bass_db"] = round(alt_bass, 2)
+            cleaner = alt_bleed < bleed
+            # Two axes, because bleed is fitted over the vocal band and cannot see the bass. On the
+            # measured records the cleaner-in-band stem was the bassier one every time, so a
+            # promotion that only checks bleed can hand back a vocal with the record's bass line in
+            # it. The swap has to pay for itself: the bass penalty may not exceed the bleed gain.
+            # See docs/separation-sota.md 7.11 and BASS_TRADE_SLACK_DB.
+            gain = bleed - alt_bleed
+            penalty = alt_bass - bass_db
+            if cleaner and penalty <= gain + BASS_TRADE_SLACK_DB:
                 shutil.copyfile(alt, out)
                 decision["winner"] = SECOND_OPINION_MODEL
                 decision["kept"] = "second_opinion"
+            else:
+                decision["refused"] = "bass" if cleaner else "bleed"
+            decision["bleed_gain_db"] = round(gain, 2)
+            decision["bass_penalty_db"] = round(penalty, 2)
     side.parent.mkdir(parents=True, exist_ok=True)
     side.write_text(json.dumps(decision, indent=1) + "\n")
     with (side.parent / DECISION_LOG).open("a", encoding="utf-8") as fh:
@@ -467,6 +512,8 @@ def separate_vocal(
         "seconds": round(sf.info(str(out)).duration, 3),
         "licence": MODEL_CLAUSE,
         "bleed_db": decision["bleed_db"],
+        "bass_share": decision["bass_share"],
+        "bass_db": decision["bass_db"],
         "flagged": decision["flagged"],
         "second_opinion": decision,
         "decision": str(side),
