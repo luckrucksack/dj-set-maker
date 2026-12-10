@@ -18,8 +18,9 @@ The rules, in the order they run:
 
 1. **Exact-normalised merge.** Case, accents, punctuation, ``&``/``and``, ``The`` prefixes and
    ``(feat. …)`` / ``(remastered)`` tails are noise. Two spellings that agree once the noise is
-   gone are the same track, and the winner is the best-written spelling — a catalog is read, not
-   tallied, so plays only break ties.
+   gone are the same track. If they are the same words typed differently, the well-formed one wins
+   outright — title case, stopwords lowercase — because a case fix is not a different title. If
+   the wording differs, the archive's own habit wins: the most-played spelling.
 2. **Artist spelling repair.** Two artist names that differ only by a typo or a variant
    (``Missy Elliot`` / ``Missy Elliott``, ``Keith Jarret`` / ``Keith Jarrett``) are clustered by
    similarity, and the cluster is renamed to its most-played member. Track titles are not touched:
@@ -43,6 +44,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import string
 import sys
 import unicodedata
 from collections import Counter, defaultdict
@@ -76,16 +78,34 @@ _FEAT_TAIL = re.compile(r"[\(\[]\s*(feat\.?|ft\.?|remaster\w*|digitally remaster
 _DASH_TAIL = re.compile(r"\s*[-–]\s*(remaster\w*|album version|explicit|clean)\s*$", re.I)
 _FEAT_WORD = re.compile(r"\b(feat|ft)\b\.?.*$", re.I)
 _POSITIONAL = re.compile(r"^\s*\d+\s+of\s+\d+\s*$", re.I)
+_PART_MARKER = re.compile(r"\s+(?:ii|iii|iv|v|2|part\s+\d+)$", re.I)
 _CHAPTERISH = re.compile(r"^\s*(ch|chapter|book|disc|cd)\b", re.I)
+
+# Title-case stopwords: lowercase mid-title, capitalised as the first word or after a colon.
+_STOPWORDS = frozenset({"the", "of", "and", "a", "an", "in", "on", "to", "for", "at", "by",
+                        "or", "nor"})
+_PUNCT = string.punctuation + "“”‘’…–—"
 
 
 def _strip_accents(text: str) -> str:
     return "".join(c for c in unicodedata.normalize("NFKD", text) if not unicodedata.combining(c))
 
 
+# Apostrophes are punctuation, not a word break: ``Wasnt`` and ``Wasn't`` are one title typed two
+# ways. ``´`` (U+00B4) is a dead-key apostrophe, not an accent, and scrobblers emit it; NFKD
+# decomposes it to a space plus a combining acute, so it must be dropped before accents are folded.
+_APOSTROPHES = ("'", "’", "´", "`", "ʼ", "′")
+
+
+def _drop_apostrophes(text: str) -> str:
+    for apostrophe in _APOSTROPHES:
+        text = text.replace(apostrophe, "")
+    return text
+
+
 def normalise(text: str) -> str:
     """Fold everything that is spelling rather than identity."""
-    s = _strip_accents(text or "").casefold()
+    s = _strip_accents(_drop_apostrophes(text or "")).casefold()
     s = _FEAT_TAIL.sub(" ", s)
     s = _DASH_TAIL.sub(" ", s)
     s = s.replace("&", " and ").replace("+", " and ")
@@ -95,9 +115,43 @@ def normalise(text: str) -> str:
     return re.sub(r"^the\s+", "", s)
 
 
-def _capitalised(pair: tuple[str, str]) -> int:
-    """How many words in this spelling start with a capital — the read-quality of the label."""
-    return sum(1 for w in f"{pair[0]} {pair[1]}".split() if w[:1].isupper())
+def _wording(text: str) -> tuple[str, ...]:
+    """A spelling's words with case and punctuation gone.
+
+    Two spellings with the same wording are the same title typed differently, so the well-formed
+    one wins outright. Two spellings with different wording are different titles, and the
+    archive's own habit — plays — decides.
+    """
+    return tuple(re.findall(r"[a-z0-9]+", _strip_accents(_drop_apostrophes(text or "")).casefold()))
+
+
+def _defects(text: str) -> int:
+    """Count case decisions that are wrong for title case; 0 is well formed.
+
+    Stopwords stay lowercase except as the first word or after a colon; every other word is
+    capitalised, and a token with no letters at all (``[*]``) is not a word. Counting *capitalised*
+    words instead rewarded over-capitalisation: ``We Got The Beat`` scored above ``We Got the
+    Beat``, and a 3-play spelling beat the 30-play correct one.
+    """
+    defects = 0
+    after_colon = False
+    for i, token in enumerate((text or "").split()):
+        core = token.strip(_PUNCT)
+        ends_colon = token.endswith(":")
+        if not core:
+            # A bare ``&`` is a conjunction, not noise; ``[*]`` is not a word at all.
+            defects += 0 if token == "&" else 1
+        else:
+            capital = core[0].isupper()
+            word = core.casefold().replace("’", "'")
+            if i == 0 or after_colon:
+                defects += 0 if capital else 1
+            elif word in _STOPWORDS:
+                defects += 1 if capital else 0
+            else:
+                defects += 0 if capital else 1
+        after_colon = ends_colon
+    return defects
 
 
 def _has_the(name: str) -> bool:
@@ -186,6 +240,10 @@ def cluster_artists(rows: Iterable[dict]) -> dict[str, str]:
                     continue
             if frozenset((na, nb)) in DISTINCT_ACTS:
                 continue
+            # A trailing part marker is identity, not noise: 'Big Audio Dynamite II' is Mick
+            # Jones's later band (1994-97), not a spelling of 'Big Audio Dynamite'.
+            if bool(_PART_MARKER.search(na)) != bool(_PART_MARKER.search(nb)):
+                continue
             if abs(len(na) - len(nb)) > 3:
                 continue
             if SequenceMatcher(None, na, nb).ratio() >= ARTIST_SIMILARITY:
@@ -244,23 +302,29 @@ def build(rows: list[dict]) -> tuple[list[Entry], list[dict], list[dict], dict]:
             if (artist, track_raw) != (entry.artist, entry.track):
                 entry.variants.append({"artist": artist, "track": track_raw, "plays": 1})
 
-    # The winner of each cluster is the best-written spelling (plays only break ties): a catalog is
-    # read, not tallied. The residual count is the rows that already carried the first-seen
-    # spelling, so the tally sums to entry.plays instead of double-counting the seed.
+    # The winner of each cluster is the best-formed spelling when the wording is identical (a case
+    # fix is not a different title), and the most-played wording when it is not (the archive's habit
+    # is evidence; a well-formed title we invented is not). The residual count is the rows that
+    # already carried the first-seen spelling, so the tally sums to entry.plays instead of
+    # double-counting the seed.
     collapsed: list[Entry] = []
     for entry in entries.values():
         tally: Counter[tuple[str, str]] = Counter()
         tally[(entry.artist, entry.track)] = entry.plays - len(entry.variants)
         for v in entry.variants:
             tally[(v["artist"], v["track"])] += v["plays"]
-        (wa, wt), wplays = max(tally.items(),
-                               key=lambda kv: (_capitalised(kv[0]), kv[1], kv[0]))
+        group_plays: Counter[tuple[str, ...]] = Counter()
+        for pair, n in tally.items():
+            group_plays[_wording(pair[1])] += n
+
+        def rank(item: tuple[tuple[str, str], int]) -> tuple:
+            pair, plays = item
+            return (group_plays[_wording(pair[1])], -_defects(pair[1]), plays, pair)
+
+        (wa, wt), wplays = max(tally.items(), key=rank)
         entry.artist, entry.track = wa, wt
         entry.variants = [{"artist": a, "track": t, "plays": n}
-                          for (a, t), n in sorted(
-                              tally.items(),
-                              key=lambda kv: (_capitalised(kv[0]), kv[1], kv[0]),
-                              reverse=True)[1:]]
+                          for (a, t), n in sorted(tally.items(), key=rank, reverse=True)[1:]]
         collapsed.append(entry)
         if entry.variants:
             merges.append({

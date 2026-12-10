@@ -87,6 +87,62 @@ def test_winner_is_the_best_written_spelling_not_the_most_played(cc):
     assert merges[0]["folded"] == [{"artist": "Lucky Dube", "track": "One love", "plays": 3}]
 
 
+def test_a_capitalised_stopword_mid_title_is_a_defect_not_a_virtue(cc):
+    # Counting capitalised words scored 'We Got The Beat' (3 plays) above 'We Got the Beat' (30).
+    # A stray capital on 'The' is the typo, so the well-formed spelling wins despite fewer plays.
+    rows = ([_row("The Go-Go's", "We Got The Beat")] * 3
+            + [_row("The Go-Go's", "We Got the Beat")] * 30)
+    catalog, merges, _, _ = cc.build(rows)
+    assert cc._defects("We Got The Beat") == 1
+    assert cc._defects("We Got the Beat") == 0
+    assert catalog[0].track == "We Got the Beat"
+    assert catalog[0].plays == 33
+    assert merges[0]["folded"] == [{"artist": "The Go-Go's", "track": "We Got The Beat",
+                                    "plays": 3}]
+
+
+def test_a_lowercase_title_is_not_more_well_formed_than_title_case(cc):
+    # This pair was read as over-capitalisation winning. There is no stray capital in it: the kept
+    # spelling is textbook title case (0 defects) and the 47-play one leaves two content words
+    # lowercase ('is', 'light'), which is 2 defects. The well-formed spelling keeps the entry.
+    assert cc._defects("What Is the Light?") == 0
+    assert cc._defects("What is the light") == 2
+    rows = ([_row("The Flaming Lips", "What is the light")] * 47
+            + [_row("The Flaming Lips", "What Is the Light?")] * 4)
+    catalog, _, _, _ = cc.build(rows)
+    assert catalog[0].track == "What Is the Light?"
+    assert catalog[0].plays == 51
+
+
+def test_wording_differences_follow_the_archive_not_the_style_rule(cc):
+    # 'The Sugar Rhyme' and 'Sugar Rhyme' are different wordings, not a case fix, so plays decide:
+    # the archive's own habit is evidence, a well-formed title we invented is not.
+    rows = ([_row("Bonobo", "Sugar Rhyme")] * 2 + [_row("Bonobo", "The Sugar Rhyme")] * 5)
+    catalog, _, _, _ = cc.build(rows)
+    assert catalog[0].track == "The Sugar Rhyme"
+    assert catalog[0].plays == 7
+
+
+def test_the_lowercase_accent_less_spelling_never_becomes_canonical(cc):
+    rows = ([_row("Morcheeba", "rome wasn´t built in a day")] * 41
+            + [_row("Morcheeba", "Rome Wasn't Built in a Day")] * 4)
+    catalog, _, _, _ = cc.build(rows)
+    assert catalog[0].track == "Rome Wasn't Built in a Day"
+
+
+def test_well_formed_is_title_case_with_lowercase_stopwords(cc):
+    assert cc._defects("Rome Wasn't Built in a Day") == 0
+    assert cc._defects("rome wasn´t built in a day") == 4
+    assert cc._defects("Give My Love to Rose [*]") == 1  # a token with no letters is not a word
+    assert cc._defects("Master & Servant") == 0          # '&' is a conjunction, not noise
+    assert cc._defects("Back to the Future: The Ride") == 0  # stopword after a colon capitalised
+
+
+def test_apostrophes_are_punctuation_not_a_word_break(cc):
+    assert cc.normalise("Rome Wasnt Built In A Day") == cc.normalise("Rome Wasn't Built in a Day")
+    assert cc.normalise("Rock n Roll") == cc.normalise("Rock 'n' Roll")
+
+
 # --- artist clustering ---------------------------------------------------------------------------
 
 
@@ -118,6 +174,16 @@ def test_a_leading_the_must_agree_on_a_one_word_act(cc):
             _row("Staples Singers", "I'll Take You There")]
     canon = cc.cluster_artists(rows)
     assert canon["Staples Singers"] == "The Staple Singers"
+
+
+def test_a_part_marker_makes_it_a_different_act(cc):
+    # Big Audio Dynamite II is Mick Jones's later band (1994-97), not a spelling of Big Audio
+    # Dynamite ('This Is Big Audio Dynamite', 1985).
+    rows = [_row("Big Audio Dynamite", "The Bottom Line"),
+            _row("Big Audio Dynamite II", "Looking for a Song")]
+    canon = cc.cluster_artists(rows)
+    assert canon["Big Audio Dynamite II"] == "Big Audio Dynamite II"
+    assert canon["Big Audio Dynamite"] == "Big Audio Dynamite"
 
 
 # --- the archive ---------------------------------------------------------------------------------
