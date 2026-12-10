@@ -80,7 +80,7 @@ def _run(bench, tmp_path, name="mix", **kwargs):
 
 
 def test_flagged_stem_takes_the_second_opinion_and_keeps_the_cleaner(bench, tmp_path):
-    got = _run(bench, tmp_path)
+    got = _run(bench, tmp_path, second_opinion=True)
     assert got["flagged"] is True
     assert -20.0 < got["bleed_db"] < -3.0, "the fixture must land inside the flagged range"
     assert bench["calls"] == [pipeline.MODEL_DEFAULT, pipeline.SECOND_OPINION_MODEL]
@@ -104,7 +104,7 @@ def test_clean_stem_is_never_re_run(bench, tmp_path):
 def test_a_worse_second_opinion_does_not_replace_the_stem(bench, tmp_path):
     bench["keep"][pipeline.MODEL_DEFAULT] = 0.50
     bench["keep"][pipeline.SECOND_OPINION_MODEL] = 0.40
-    got = _run(bench, tmp_path)
+    got = _run(bench, tmp_path, second_opinion=True)
     assert got["flagged"] is True
     assert got["second_opinion"]["alt_bleed_db"] > got["bleed_db"]
     assert got["model"] == pipeline.MODEL_DEFAULT
@@ -114,7 +114,7 @@ def test_a_worse_second_opinion_does_not_replace_the_stem(bench, tmp_path):
 
 
 def test_the_decision_is_written_beside_the_stem_and_logged(bench, tmp_path):
-    got = _run(bench, tmp_path)
+    got = _run(bench, tmp_path, second_opinion=True)
     side = Path(got["decision"])
     assert side.exists() and side.name == "mix.decision.json"
     recorded = json.loads(side.read_text())
@@ -126,7 +126,7 @@ def test_the_decision_is_written_beside_the_stem_and_logged(bench, tmp_path):
 
 
 def test_a_cached_stem_reports_the_model_that_actually_won(bench, tmp_path):
-    first = _run(bench, tmp_path)
+    first = _run(bench, tmp_path, second_opinion=True)
     bench["calls"].clear()
     again = pipeline.separate_vocal(tmp_path / "mix.wav", out_dir=tmp_path / "stems", slug="mix")
     assert bench["calls"] == []
@@ -175,7 +175,7 @@ def test_a_cleaner_stem_that_brings_the_bass_line_is_refused(bench, tmp_path):
     the record's bass glued into it and calls it cleaner.
     """
     bench["bass"][pipeline.SECOND_OPINION_MODEL] = 0.20
-    got = _run(bench, tmp_path)
+    got = _run(bench, tmp_path, second_opinion=True)
     assert got["flagged"] is True
     alt = got["second_opinion"]
     assert alt["alt_bleed_db"] < got["bleed_db"], "the alt must still win on bleed"
@@ -192,6 +192,21 @@ def test_the_bass_tolerance_is_a_dial_not_a_law(bench, tmp_path, monkeypatch):
     """Raise it and the same trade is allowed: the rule is a threshold, the evidence is the doc."""
     bench["bass"][pipeline.SECOND_OPINION_MODEL] = 0.20
     monkeypatch.setattr(pipeline, "BASS_TRADE_SLACK_DB", 100.0)
-    got = _run(bench, tmp_path)
+    got = _run(bench, tmp_path, second_opinion=True)
     assert got["second_opinion"]["kept"] == "second_opinion"
     assert got["model"] == pipeline.SECOND_OPINION_MODEL
+
+def test_the_flag_reports_and_does_not_act_by_default(bench, tmp_path):
+    """Chris's verdict, 2026-12-09: the flagged record he heard was the one he called perfect.
+
+    Wyclef Jean scored the worst bleed of ten (-13.12 dB, flagged) and its 11.8 dB second opinion
+    bought no preference, so the extra pass is opt-in. The score still runs and still records —
+    measurement explains; it does not decide.
+    """
+    got = _run(bench, tmp_path)
+    assert got["flagged"] is True
+    assert got["bleed_db"] > pipeline.FLAG_BLEED_DB
+    assert bench["calls"] == [pipeline.MODEL_DEFAULT], "no second pass without being asked"
+    assert got["second_opinion"]["alt_model"] is None
+    assert got["second_opinion"]["bass_db"] is not None, "both axes are still recorded"
+    assert Path(got["decision"]).exists()

@@ -632,11 +632,65 @@ from a single other vocal, so it reads −13.5 dB (High Horse) and −12.2 dB (W
 comparable to the −26…−29 dB batch floor in §7.9, which is built from fourteen pairs. The bleed
 numbers are comparable and match the batch exactly; the chance numbers in the A/B reports are not.
 
+### 7.12 The ear came back, and neither metric predicted it
+
+`[measured]` Chris listened to the four A/B files on 2026-12-09. Verbatim: *"the weclef Jean
+acapella came out absolutely perfeectly. Both versions sounded good, effects sounded good. The
+first two you can nuke."*
+
+Two axes, two failures, one verdict:
+
+**Bleed failed.** Wyclef Jean had the worst score of the ten (−13.12 dB, flagged — the record that
+justified the entire second-opinion branch) and its **11.8 dB** improvement bought **no preference
+at all**: both versions "sounded good". The flag therefore flags a gap this ear cannot hear on this
+record, and the branch spends 76 s a clip to close it. Note what is *not* being said: the 11.8 dB is
+a real measurement of a real difference in the vocal band. It is just not a difference he cares
+about, and a metric without an ear calibration is not entitled to act.
+
+**Bass failed the same way, and the chain does not rescue it.** The stem he called absolutely
+perfect is the one carrying **57.7 % bass share** and −18.59 dB of bass level (§7.11), and the
+question worth asking was whether the pipeline filters that away before it reaches a render. It does
+not. Checked line by line:
+
+- `djset/effects/flavors/identity.json` — the only flavor either A/B used — is a `master` module and
+  nothing else: `lufs: null`, `true_peak_db: -1.0`, `limiter: false`. No EQ, no filter, no chain.
+- `djset/mashup/build.py` applies a high-pass to a layer **only** when `Layer.highpass_hz` is set,
+  and it defaults to `None`. Nothing in `pipeline.py` and nothing in the CLI ever sets it.
+- The only 150 Hz lead high-pass anywhere in the repo is `bench/batch8.py:367`
+  (`entry.get("lead_highpass_hz", 150.0)`) — a default belonging to the **batch renderer**, not to
+  `build_mashup`, not to the A/B path, and not to any render produced by the pipeline.
+
+So the 58 % bass was in the file, at full level, when he called it perfect. That settles it in the
+direction that costs the metric more: **he heard it and it did not bother him.** The figure was not
+measuring something the pipeline removes — it was measuring something the ear accepts, which means
+"bass contamination" is mis-named. It is bass *content*: on a low male vocal it reads body and
+fullness as dirt, and on a mashup the lead's low end may be exactly what makes it sit over a
+bass-light bed.
+
+**Two independent metrics, one verdict, both wrong — that is the finding.** A metric that flags a
+difference the ear does not hear is not evidence about a render; it is a description of the render.
+The correct role for both axes is therefore:
+
+> **Measure to explain, never to decide. Flag and report; do not re-separate on a number alone.**
+
+**What changed in the code because of it.** `separate_vocal(second_opinion=...)` now defaults to
+**False**. Both axes are still scored on every stem and still written to `<slug>.decision.json` and
+`separation-decisions.jsonl` — the audit trail is the value — but nothing re-runs and nothing is
+promoted unless a caller asks for it, knowing there is a person at the end who will listen. The
+two-axis promotion rule from §7.11 stays, because when someone *does* opt in, a stem with the bed's
+bass glued into it is still the worse of two artefacts; it is simply no longer allowed to fire on
+its own.
+
+**What would earn a metric the right to act:** verdicts. We have exactly one on the stem axis and it
+says the difference is inaudible. The ledger in `~/.local/share/djset/taste/ledger.jsonl` is the
+only place that calibration can accumulate, and the anti-overfit rule stands — roughly twenty
+verdicts before any weight-fitting. Until then, no threshold gets a vote.
+
 ## 8. Recommendation
 
 Ranked by what to do first, with the cost of each.
 
-**1. Keep Mel-Band RoFormer as the default, and score a second opinion on the tracks that fail.**
+**1. Keep Mel-Band RoFormer as the default; score a second opinion, do not act on it.**
 `[measured]` No single model wins on every record: Demucs v4 fine-tuned — MIT weights, ~76 s per
 clip — is **12.0 dB cleaner on Wyclef Jean, 5.9 dB on Bob Marley, 3.7 dB on Neil Diamond**, and
 0.7 dB *worse* on Big Bad Voodoo Daddy, while losing 6.5 dB on Sweet Jane (§7.5, §7.7). So the
@@ -647,20 +701,26 @@ the bass penalty does not exceed the gain** (§7.11). Three of the four failing 
 the band we measure, and every one of those brings bass with it, so under the two-axis rule none of
 them is promoted. Cost: one extra 76 s pass on flagged tracks, and no new licence (Demucs is MIT).
 
-**This recommendation is weaker than it was an hour ago, and the reason is §7.11**: the rule that
-looked like a fix was reading half the artefact. The honest summary of the second opinion today is
-that it is a diagnostic that tells you *which* model fails a record and *how* — not a repair.
+**This recommendation is weaker than it was an hour ago, and the reason is §7.11 and §7.12**: the
+rule that looked like a fix was reading half the artefact, and then the ear that matters heard both
+halves and shrugged. The honest summary of the second opinion today is that it is a **diagnostic**
+that tells you *which* model fails a record and *how* — not a repair, and not a gate. It is
+**opt-in** (`second_opinion=False` by default) because a 12 dB measurement he cannot hear is a
+measurement about a metric.
 
 **Wired, and both scores are free.** `[measured]` `pipeline.separate_vocal()` now does this
 itself: it scores the stem it just produced on **two** axes — bleed (`mix - stem` against the stem,
 the repo's own probe) and bass contamination (`bass_contamination`, the same shared-energy fit,
 banded below 150 Hz) — flags bleed over `FLAG_BLEED_DB = -17 dB` (ten dB above the −26…−29 dB chance
-floor measured across 14 track/model pairs), re-runs only the flagged ones under `htdemucs_ft`, and
-promotes the alt only when `bass_penalty_db <= bleed_gain_db + BASS_TRADE_SLACK_DB` (0 dB, break-even). The flag needs **no extra separator pass**, which was the design constraint: the score reads
-the mixture and the stem, both already on disk. The decision is written to `<slug>.decision.json`
+floor measured across 14 track/model pairs), and — **only when the caller passes
+`second_opinion=True`** — re-runs the flagged ones under `htdemucs_ft` and promotes the alt only
+when `bass_penalty_db <= bleed_gain_db + BASS_TRADE_SLACK_DB` (0 dB, break-even). The flag needs
+**no extra separator pass**, which was the design constraint: the score reads the mixture and the
+stem, both already on disk, so the report is free and the action is what costs 76 s. The decision is written to `<slug>.decision.json`
 and appended to `separation-decisions.jsonl`, so the model that produced a stem stays auditable
 and the run is re-runnable. On the real records: Wyclef scores −13.12 dB (flagged) → Demucs
-−25.05 → Demucs kept; Pale Blue Eyes scores −32.34 dB (not flagged) → one pass. Both match the
+−25.05 → Demucs kept; Pale Blue Eyes scores −32.34 dB (not flagged) → one pass. Since §7.12 the
+first of those only happens when asked. Both match the
 bench numbers in §7.5, and the threshold is overridable per call or by
 `DJSET_SEPARATION_FLAG_DB`.
 
@@ -721,6 +781,20 @@ because it wins on most records and a second opinion is cheap and measured on th
 doesn't; two plausible remedies were measured and struck before anyone wired them in; and the
 instrument question gets an honest "not yet" plus an MIT-licensed upgrade path (SCNet) that would
 also fix the licence exposure we currently carry.
+
+### Process rules this arc earned
+
+Two of them, and both cost nothing to follow:
+
+- **Check the ledger for a closed direction before building the bench, not after.** Daniel Johnston
+  was closed as a direction on 2026-12-09 — 0 of 18 stems hold a trusted lattice — and the A/B built
+  pair 1 on it anyway, which spent a separation pass and a listener's attention on a question that
+  had already been answered. Closed means closed until Chris reopens it; `taste/ledger.jsonl` is the
+  authority and `djset taste closed` reads it in one line (it prints the lead, the date, his reason
+  and the evidence, and the family it filters on is `direction-closed`).
+- **A number with no ear behind it reports; it does not act.** §7.12 is the worked example. When a
+  metric is about to change what the pipeline *does*, the first question is how many verdicts stand
+  behind its threshold. Ours was zero.
 
 ### What I rejected, and why
 

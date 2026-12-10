@@ -153,13 +153,26 @@ def read(path: Path | None = None) -> Iterator[Event]:
                 raise ValueError(f"{path}:{lineno} is not valid JSON: {exc}") from exc
             yield Event(
                 kind=raw["kind"],
-                lead=raw["lead"],
-                bed=raw["bed"],
+                # Notes about a direction rather than a pairing carry no lead/bed at all. Missing
+                # keys are empty strings, not a KeyError: the ledger is his file and it is allowed
+                # to hold entries our schema did not anticipate.
+                lead=raw.get("lead") or "",
+                bed=raw.get("bed") or "",
                 at=raw["at"],
                 why=raw.get("why", ""),
                 render=raw.get("render", ""),
                 meta=raw.get("meta", {}),
             )
+
+
+def closed_directions(path: Path | None = None) -> list[Event]:
+    """Every direction the ear has closed. Check this *before* building a bench, not after.
+
+    A direction is closed by an entry in the ``direction-closed`` family, which carries the
+    evidence in ``meta``. Closed means closed until Chris reopens it: a render built on a closed
+    direction spends a separation pass and a listener's attention on a question already answered.
+    """
+    return [e for e in read(path) if e.meta.get("family") == "direction-closed"]
 
 
 @dataclass(slots=True)
@@ -182,6 +195,11 @@ def replay(events: Iterator[Event] | None = None, *, path: Path | None = None) -
     """Fold the event stream into current state. Later events supersede earlier ones."""
     state = State()
     for ev in events if events is not None else read(path):
+        if ev.kind not in ("shown", "keep", "reject"):
+            # A note is a record about a direction, not a verdict on a pairing. Folding it in
+            # would invent a phantom pair ("", "") and put a verdict called "note" in the
+            # state the ranker reads.
+            continue
         row = state.rows.setdefault(
             ev.pair, {"lead": ev.lead, "bed": ev.bed, "shown_at": None, "verdict": None,
                       "why": "", "history": []}

@@ -404,23 +404,29 @@ def separate_vocal(
     model: str = MODEL_DEFAULT,
     force: bool = False,
     sample_rate: int = 44100,
-    second_opinion: bool = True,
+    second_opinion: bool = False,
     flag_db: float | None = None,
 ) -> dict[str, Any]:
     """Separate one file's vocal, caching the stem by slug. Returns the stem's provenance.
 
-    ``libsndfile`` cannot open an AAC preview, so the source is decoded to float WAV first —
-    that is a format step, not a quality step, and it happens before the model sees anything.
+    ``libsndfile`` cannot open an AAC preview, so the source is decoded to float WAV first — that
+    is a format step, not a quality step, and it happens before the model sees anything.
 
     The cache is keyed by the caller's slug rather than by content hash: the slug names a
     *recording*, and re-separating the same recording with the same model would only reproduce
     the same stem. ``force`` re-runs it.
 
-    Every stem is scored on the pair it just produced (``_stem_bleed_db``). A stem over
-    ``flag_db`` is separated again under :data:`SECOND_OPINION_MODEL` and the cleaner bed wins.
-    The decision is written to ``<slug>.decision.json`` and appended to
-    ``separation-decisions.jsonl`` in ``out_dir``, so the model that produced a stem is auditable
-    after the fact. The second opinion costs one extra pass on flagged tracks only.
+    Every stem is scored on the pair it just produced, on both axes: bleed (``_stem_bleed_db``) and
+    bass contamination (``_stem_bass``). The decision is written to ``<slug>.decision.json`` and
+    appended to ``separation-decisions.jsonl`` in ``out_dir``, so the model that produced a stem is
+    auditable after the fact.
+
+    **The score reports; it does not act.** ``second_opinion`` is off by default because the flag
+    was measured against an ear and lost: the worst-bleeding record of the ten (Wyclef Jean,
+    −13.12 dB, flagged) was the one Chris called "absolutely perfectly", and its 11.8 dB
+    improvement bought no preference at all — docs/separation-sota.md 7.12. Pass
+    ``second_opinion=True`` when you want the extra pass, and know that you are then spending 76 s
+    a clip to chase a number nobody has heard. Measurement explains; it does not decide.
     """
     out = Path(out_dir) / f"{slug}.wav"
     side = Path(out_dir) / f"{slug}{DECISION_SUFFIX}"

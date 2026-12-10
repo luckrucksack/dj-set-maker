@@ -177,3 +177,34 @@ class TestLedger:
 
     def test_missing_file_reads_as_empty(self, tmp_path) -> None:
         assert list(ledger.read(tmp_path / "nope.jsonl")) == []
+
+    def test_a_note_is_not_a_verdict_on_a_pairing(self, tmp_path) -> None:
+        """Notes about a direction carry no lead/bed; they must not become a phantom pair.
+
+        The real ledger holds one such line, and folding it in put a row keyed ("", "") with a
+        verdict called "note" into the state the ranker reads.
+        """
+        path = tmp_path / "ledger.jsonl"
+        path.write_text(
+            '{"schema": 1, "kind": "note", "at": "2026-12-09T00:00:00+00:00", "why": "space purge",'
+            ' "meta": {"family": "space-purge"}}\n'
+        )
+        events = list(ledger.read(path))
+        assert len(events) == 1 and events[0].lead == "" and events[0].bed == ""
+        state = ledger.replay(path=path)
+        assert state.rows == {}
+
+    def test_closed_directions_are_the_direction_closed_family(self, tmp_path) -> None:
+        """The guard against rebuilding a question the ear already answered."""
+        path = tmp_path / "ledger.jsonl"
+        path.write_text(
+            '{"schema": 1, "kind": "note", "lead": "daniel-johnston", "bed": null,'
+            ' "at": "2026-12-09T00:57:34+00:00", "why": "closed as a mashup direction",'
+            ' "meta": {"family": "direction-closed", "evidence": "0 of 18 stems"}}\n'
+            '{"schema": 1, "kind": "note", "lead": null, "bed": null,'
+            ' "at": "2026-12-09T00:59:47+00:00", "why": "space purge",'
+            ' "meta": {"family": "space-purge"}}\n'
+        )
+        closed = ledger.closed_directions(path)
+        assert [e.lead for e in closed] == ["daniel-johnston"]
+        assert closed[0].meta["evidence"] == "0 of 18 stems"

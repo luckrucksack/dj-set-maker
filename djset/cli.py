@@ -265,6 +265,11 @@ def _build_parser() -> _DjsetArgumentParser:
             sub.add_argument("--why", default="", help="His reason, verbatim")
         sub.set_defaults(command_name=f"taste {kind}")
 
+    taste_closed = taste_sub.add_parser(
+        "closed", parents=[common], help="Directions the ear has closed: read before building a bench"
+    )
+    taste_closed.set_defaults(command_name="taste closed")
+
     taste_report = taste_sub.add_parser(
         "report", parents=[common], help="Which heuristics actually predict his taste"
     )
@@ -1799,6 +1804,22 @@ def _cmd_taste(args: argparse.Namespace, cfg: Config):
     from djset.core.labels import pair_label
     from djset.taste import ledger
     from djset.taste import report as taste_report
+
+    if args.command_name == "taste closed":
+        closed = ledger.closed_directions()
+        human = [f"{len(closed)} closed direction(s) in {ledger.default_path()}"]
+        for e in closed:
+            evidence = e.meta.get("evidence") or e.meta.get("why") or ""
+            human.append(f"  {e.lead or '-'}  closed {e.at[:10]}  {e.why}")
+            if evidence:
+                human.append(f"    evidence: {evidence}")
+        if not closed:
+            human.append("  nothing is closed — but check `taste report` before trusting a metric")
+        payload = {
+            "n_closed": len(closed),
+            "closed": [{"lead": e.lead, "at": e.at, "why": e.why, "meta": e.meta} for e in closed],
+        }
+        return 0, _SCHEMA_VERSION, payload, [], [], human
 
     if args.command_name != "taste report":
         kind = args.command_name.split()[1]
