@@ -61,7 +61,7 @@ import soundfile as sf
 
 from djset.core.camelot import compatible_keys, wheel_distance
 from djset.mashup.build import Clock, Layer, MashupSpec, build_mashup, duck_gain, robust_clock
-from djset.surgery.bleed import bass_contamination, bleed_margin
+from djset.surgery.bleed import bass_contamination, bleed_margin, bleed_margin_vs_mix
 
 __all__ = [
     "MODEL_CLAUSE",
@@ -381,6 +381,31 @@ def _stem_bleed_db(mix_wav: Path, vocal_wav: Path) -> float:
     return float(bleed_margin(mix[: n] - voc[: n], voc[: n]))
 
 
+def _stem_scores(mix_wav: Path, vocal_wav: Path) -> dict[str, float]:
+    """Every free axis on one stem, reading the two files once.
+
+    ``bleed_db`` is the shipped flag (see :func:`_stem_bleed_db`); ``leak_share_db`` is the same
+    stem scored against the **mix's** voice band instead of the residual's, which the stem itself
+    shapes. The pair is the audit trail for the question §7.13 of docs/separation-sota.md exists to
+    settle — whether a "cleaner" stem got clean or merely moved its energy somewhere else. Two
+    numbers that agree mean the model improved the stem; two that disagree mean the flag is reading
+    an artefact, and neither is allowed to act on its own.
+    """
+    mix, _ = sf.read(str(mix_wav), dtype="float32", always_2d=True)
+    voc, _ = sf.read(str(vocal_wav), dtype="float32", always_2d=True)
+    n = min(len(mix), len(voc))
+    if n == 0:
+        raise SeparatorUnavailable(f"{Path(vocal_wav).name} is empty")
+    bed = mix[:n] - voc[:n]
+    share, bass_db = bass_contamination(bed, voc[:n])
+    return {
+        "bleed_db": float(bleed_margin(bed, voc[:n])),
+        "leak_share_db": float(bleed_margin_vs_mix(bed, voc[:n])),
+        "bass_share": float(share),
+        "bass_db": float(bass_db),
+    }
+
+
 def _stem_bass(mix_wav: Path, vocal_wav: Path) -> tuple[float, float]:
     """``(share, dB)`` of the energy shared between a stem and its residual that sits below 150 Hz.
 
@@ -416,8 +441,9 @@ def separate_vocal(
     *recording*, and re-separating the same recording with the same model would only reproduce
     the same stem. ``force`` re-runs it.
 
-    Every stem is scored on the pair it just produced, on both axes: bleed (``_stem_bleed_db``) and
-    bass contamination (``_stem_bass``). The decision is written to ``<slug>.decision.json`` and
+    Every stem is scored on the pair it just produced, on every axis ``_stem_scores`` reports:
+    bleed against the residual bed, the same duplication against the mix, and bass
+    contamination. The decision is written to ``<slug>.decision.json`` and
     appended to ``separation-decisions.jsonl`` in ``out_dir``, so the model that produced a stem is
     auditable after the fact.
 
@@ -462,18 +488,20 @@ def separate_vocal(
         stem_dir = tmp_dir / "stems"
         _separator_call(model, wav, stem_dir)
         shutil.move(str(_vocal_stem(stem_dir, model)), out)
-        bleed = _stem_bleed_db(wav, out)
-        share, bass_db = _stem_bass(wav, out)
+        scores = _stem_scores(wav, out)
+        bleed = scores["bleed_db"]
         decision: dict[str, Any] = {
             "slug": slug,
             "requested_model": model,
             "flag_db": threshold,
             "bleed_db": round(bleed, 2),
-            "bass_share": round(share, 3),
-            "bass_db": round(bass_db, 2),
+            "leak_share_db": round(scores["leak_share_db"], 2),
+            "bass_share": round(scores["bass_share"], 3),
+            "bass_db": round(scores["bass_db"], 2),
             "flagged": bleed > threshold,
             "alt_model": None,
             "alt_bleed_db": None,
+            "alt_leak_share_db": None,
             "alt_bass_share": None,
             "alt_bass_db": None,
             "winner": model,
@@ -484,11 +512,13 @@ def separate_vocal(
             alt_dir = tmp_dir / "alt"
             _separator_call(SECOND_OPINION_MODEL, wav, alt_dir)
             alt = _vocal_stem(alt_dir, SECOND_OPINION_MODEL)
-            alt_bleed = _stem_bleed_db(wav, alt)
-            alt_share, alt_bass = _stem_bass(wav, alt)
+            alt_scores = _stem_scores(wav, alt)
+            alt_bleed = alt_scores["bleed_db"]
+            alt_bass = alt_scores["bass_db"]
             decision["alt_model"] = SECOND_OPINION_MODEL
             decision["alt_bleed_db"] = round(alt_bleed, 2)
-            decision["alt_bass_share"] = round(alt_share, 3)
+            decision["alt_leak_share_db"] = round(alt_scores["leak_share_db"], 2)
+            decision["alt_bass_share"] = round(alt_scores["bass_share"], 3)
             decision["alt_bass_db"] = round(alt_bass, 2)
             cleaner = alt_bleed < bleed
             # Two axes, because bleed is fitted over the vocal band and cannot see the bass. On the
@@ -497,7 +527,7 @@ def separate_vocal(
             # it. The swap has to pay for itself: the bass penalty may not exceed the bleed gain.
             # See docs/separation-sota.md 7.11 and BASS_TRADE_SLACK_DB.
             gain = bleed - alt_bleed
-            penalty = alt_bass - bass_db
+            penalty = alt_bass - scores["bass_db"]
             if cleaner and penalty <= gain + BASS_TRADE_SLACK_DB:
                 shutil.copyfile(alt, out)
                 decision["winner"] = SECOND_OPINION_MODEL

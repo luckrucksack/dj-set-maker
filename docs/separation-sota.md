@@ -693,6 +693,61 @@ says the difference is inaudible. The ledger in `~/.local/share/djset/taste/ledg
 only place that calibration can accumulate, and the anti-overfit rule stands — roughly twenty
 verdicts before any weight-fitting. Until then, no threshold gets a vote.
 
+### 7.13 The 12 dB gap is real: the probe is a coherence fit, not a leak gauge, and it does not move when energy does
+
+`[measured]` The open question after §7.12 was whether the improvement was **bookkeeping** — whether
+`bleed_db` falls simply because the stem moved energy into the bass, so that a bassier stem scores
+clean by arithmetic rather than by containing less voice. Both stems were still on disk, so this
+cost one afternoon and no separation.
+
+**What the number is.** One sentence, from `djset/surgery/bleed.py::bleed_margin`: with the bed
+taken as `mix - stem`, it is
+`10·log10( Σ_bins∈300–5000Hz |H·R|² / Σ_bins∈300–5000Hz |bed|² )`, where `H` is a per-bin, time-
+averaged Wiener transfer from the stem into the bed — the share of the residual bed's voice-band
+energy that a stem-driven filter can explain. More negative means the stem explains less of the bed
+and reads cleaner.
+
+**The test.** Both delivered stems, divided back down by their recorded gains to the raw separation,
+against the original 30 s preview:
+
+| figure | shipped (mel-band) | second (htdemucs_ft) | gap |
+|---|---|---|---|
+| `bleed_db` — explained / bed band | −13.12 dB | −25.02 dB | **11.9 dB** |
+| leak share of the **mix** band | −10.49 dB | −27.71 dB | **17.2 dB** |
+| explained energy / mix band | −17.64 dB | −29.93 dB | 12.3 dB |
+| `bass_share` | 0.112 | 0.577 | — |
+| stem's voice band vs mix band | −3.29 dB | −1.89 dB | — |
+
+**The hypothesis is falsified, and it fails in every normalisation.** Move the reference off the
+bed — which the stem shapes — onto the mix, which no model can move, and the gap does not converge:
+it widens to 17 dB. The bassier stem is also 1.4 dB *louder* in the voice band relative to the mix
+and still duplicates 17 dB less of it. Energy relocation is not what the number was seeing.
+
+**But the probe is a weaker instrument than the number looks, in a different way.** The new figure
+`bleed_margin_vs_mix` had to be written twice to find that out. The first version normalised the
+Wiener projection by the mix band — and it turned out to be **non-monotone in leak**: a stem holding
+0.05 of the bed's voice scored 3.7 dB *dirtier* than one holding 0.5, because a trace at the right
+phase lets the transfer function explain the whole bed band. `tests/unit/test_bleed.py` now pins
+that. The shipped version measures **duplication** instead of predictability — per bin, the squared
+magnitude coherence between stem and bed times the stem's own band energy — and that is monotone,
+because a quiet copy duplicates less. The lesson is not "the old number was wrong"; it is that
+`bleed_db` answers *"can this stem predict the bed's voice?"* and everyone read it as *"how much
+voice leaked"*. For a separator's residue the two agree closely enough to rank models, which is all
+§7.5 ever asked it to do.
+
+**What this changes.** Nothing about the flag's arithmetic: it fires on a real, measured difference.
+Everything about the claim made for it. The 76 s pass buys a stem that genuinely carries 17 dB less
+of the bed's voice, and Chris heard the pair and shrugged — so the honest statement is not "the
+metric is an artefact" (it is not) but "**the metric is sound and the ear does not care**". The
+distance between those two sentences is where every automated promotion rule in this document dies.
+§7.12's rule stands unchanged and now has a second, independent reason: a real 17 dB improvement
+that earns no preference is proof that dB of leak is not the axis the render is judged on.
+
+**The general shape, kept because it will recur.** *A metric that improves when energy moves
+somewhere else is measuring itself; normalise before you threshold.* It did not fire here — the
+check is now in the code and in the tests, so the next stem that moves its energy around will be
+caught by arithmetic rather than by an afternoon of listening.
+
 ## 8. Recommendation
 
 Ranked by what to do first, with the cost of each.
@@ -713,12 +768,16 @@ rule that looked like a fix was reading half the artefact, and then the ear that
 halves and shrugged. The honest summary of the second opinion today is that it is a **diagnostic**
 that tells you *which* model fails a record and *how* — not a repair, and not a gate. It is
 **opt-in** (`second_opinion=False` by default) because a 12 dB measurement he cannot hear is a
-measurement about a metric.
+measurement about a metric. §7.13 then went back and proved that measurement is not an artefact —
+the gap survives every normalisation, and widens on the one reference the stem cannot move — so
+"he cannot hear it" is not a story about a broken number. It is the number working and the ear
+declining the trade.
 
-**Wired, and both scores are free.** `[measured]` `pipeline.separate_vocal()` now does this
-itself: it scores the stem it just produced on **two** axes — bleed (`mix - stem` against the stem,
-the repo's own probe) and bass contamination (`bass_contamination`, the same shared-energy fit,
-banded below 150 Hz) — flags bleed over `FLAG_BLEED_DB = -17 dB` (ten dB above the −26…−29 dB chance
+**Wired, and all three scores are free.** `[measured]` `pipeline.separate_vocal()` now does this
+itself: it scores the stem it just produced on **three** figures — bleed (`mix - stem` against the
+stem, the repo's own probe), the same duplication against the *mix's* voice band
+(`bleed_margin_vs_mix`, the reference §7.13 shows cannot be gamed by energy relocation), and bass
+contamination (`bass_contamination`, the same shared-energy fit, banded below 150 Hz) — flags bleed over `FLAG_BLEED_DB = -17 dB` (ten dB above the −26…−29 dB chance
 floor measured across 14 track/model pairs), and — **only when the caller passes
 `second_opinion=True`** — re-runs the flagged ones under `htdemucs_ft` and promotes the alt only
 when `bass_penalty_db <= bleed_gain_db + BASS_TRADE_SLACK_DB` (0 dB, break-even). The flag needs
@@ -726,8 +785,10 @@ when `bass_penalty_db <= bleed_gain_db + BASS_TRADE_SLACK_DB` (0 dB, break-even)
 stem, both already on disk, so the report is free and the action is what costs 76 s. The decision is written to `<slug>.decision.json`
 and appended to `separation-decisions.jsonl`, so the model that produced a stem stays auditable
 and the run is re-runnable. On the real records: Wyclef scores −13.12 dB (flagged) → Demucs
-−25.05 → Demucs kept; Pale Blue Eyes scores −32.34 dB (not flagged) → one pass. Since §7.12 the
-first of those only happens when asked. Both match the
+−25.02 → Demucs kept; Pale Blue Eyes scores −32.34 dB (not flagged) → one pass. Since §7.12 the
+first of those only happens when asked — and §7.13 measured that the kept stem really is 17 dB
+cleaner on the reference that cannot be gamed, which is exactly why it is worth stating that
+Chris heard no difference. The promotion is right about the audio and irrelevant to the verdict. Both match the
 bench numbers in §7.5, and the threshold is overridable per call or by
 `DJSET_SEPARATION_FLAG_DB`.
 

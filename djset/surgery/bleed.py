@@ -155,6 +155,39 @@ def bleed_margin(
     return _db(explained.sum(), total.sum())
 
 
+def bleed_margin_vs_mix(
+    bed: np.ndarray, vocals: np.ndarray, *, cfg: StftConfig | None = None
+) -> float:
+    """Duplicated voice-band energy as a share of the **mix's** — a reference the stem cannot move.
+
+    :func:`bleed_margin` divides by the residual bed's own band energy, and the stem shapes that
+    residual, so the ratio has feedback in it. Worse, its numerator is a Wiener projection, which
+    saturates: a stem holding a *trace* of the bed's voice at the right phase explains the whole
+    bed band and scores as dirty as a stem holding half of it. This figure measures duplication
+    instead of predictability — per bin, the squared magnitude coherence between stem and bed times
+    the stem's own band energy, over the mix's band energy (``bed + vocals``, the same file for
+    every model of a record). Energy relocated out of the band lowers neither side of that.
+
+    Measured on Wyclef Jean (docs/separation-sota.md 7.13): −10.49 dB shipped vs −27.71 dB second
+    opinion — a 17 dB gap where :func:`bleed_margin` reported 11.9, and the gap widens rather than
+    collapses. The "improvement" was not bookkeeping.
+    """
+    cfg = cfg or StftConfig()
+    sel = vocal_band(cfg)
+    b, r = _as2d(bed), _as2d(vocals)
+    n = min(b.shape[0], r.shape[0])
+    b, r = b[:n], r[:n]
+    B = stft(b, cfg)[sel]
+    R = stft(r, cfg)[sel]
+    srr = (np.abs(R) ** 2).mean(axis=1)
+    sbb = (np.abs(B) ** 2).mean(axis=1)
+    sbr = (B * np.conj(R)).mean(axis=1)
+    coherence = np.abs(sbr) ** 2 / np.maximum(srr * sbb, _EPS)
+    leaked = float((coherence * srr).sum())
+    mix_band = float((np.abs(stft(b + r, cfg)[sel]) ** 2).mean(axis=1).sum())
+    return _db(leaked, mix_band)
+
+
 def chance_floor(
     bed: np.ndarray, other_vocals: np.ndarray, *, cfg: StftConfig | None = None
 ) -> float:

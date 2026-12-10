@@ -121,6 +121,9 @@ def test_the_decision_is_written_beside_the_stem_and_logged(bench, tmp_path):
     assert recorded["winner"] == pipeline.SECOND_OPINION_MODEL
     assert recorded["flag_db"] == pipeline.FLAG_BLEED_DB
     assert {"bleed_db", "alt_bleed_db", "slug", "requested_model", "flagged"} <= set(recorded)
+    # Both references travel with the decision, so a later reader can tell a stem that got clean
+    # from a stem that moved its energy: docs/separation-sota.md 7.13.
+    assert {"leak_share_db", "alt_leak_share_db"} <= set(recorded)
     log = (tmp_path / "stems" / pipeline.DECISION_LOG).read_text().strip().splitlines()
     assert len(log) == 1 and json.loads(log[0])["slug"] == "mix"
 

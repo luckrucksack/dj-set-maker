@@ -78,10 +78,18 @@ def first_vocal(stems: list[Path]) -> Path:
 
 
 def score_stem(mix: np.ndarray, stem: np.ndarray, other: np.ndarray | None) -> dict:
+    """Both references, because one of them can be moved by the thing being measured.
+
+    ``bleed_db`` divides by the residual bed, which the stem itself shapes; ``leak_share_db``
+    divides by the mix's voice band, which no model can move. When the two disagree the "cleaner"
+    stem may have relocated its energy rather than removed it — docs/separation-sota.md 7.13.
+    """
     n = min(len(mix), len(stem))
     bed = mix[:n] - stem[:n]
     report = bleed.analyse(bed, stem[:n], other_vocals=other)
-    return report.as_dict()
+    out = report.as_dict()
+    out["leak_share_db"] = round(float(bleed.bleed_margin_vs_mix(bed, stem[:n])), 2)
+    return out
 
 
 def apply_flavor(src: Path, dst: Path, flavor: str) -> None:
@@ -232,7 +240,8 @@ def main() -> int:
         for tag, s in (("shipped", score_a), (args.second_model, score_b)):
             chance = s.get("chance_db")
             chance_text = "n/a" if chance is None else f"{chance:+.1f}"
-            print(f"  {tag:22s} bleed {s['bleed_db']:+.1f} dB (chance {chance_text})")
+            print(f"  {tag:22s} bleed {s['bleed_db']:+.1f} dB (chance {chance_text}), "
+                  f"leak share {s.get('leak_share_db', float('nan')):+.1f} dB vs mix")
 
         if args.stems_only:
             delivered = deliver_stems(out_dir, name, {"shipped": shipped, "second": second},
