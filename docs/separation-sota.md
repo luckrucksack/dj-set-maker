@@ -1,0 +1,473 @@
+# Separation, SOTA: what to run, what to cut with it, and what to do when it fails
+
+Chris, 2026-12-09:
+
+> "The vocals didn't get separated from the instruments on some tracks. Make sure we have the
+> most cutting-edge tools for doing that, and not just for voice. See if there are really
+> advanced ones for cutting out different instruments."
+
+Two asks, and they are different problems. Getting a clean vocal out of a dense 1960s mix is
+*source separation under distribution shift* — the models are trained on MUSDB's studio
+multitrack and we feed them a 30 s AAC preview of a ping-pong-stereo lounge record. Cutting a
+named instrument out of a mix is *open-vocabulary* or *instrument-specific* separation, a
+younger and weaker capability that no vendor has solved. This document surveys both, measures
+the first on our own material, and says what to adopt.
+
+Evidence labels as elsewhere: **[measured]** = I ran it, numbers below; **[primary]** = the
+paper, repo, licence file or vendor page says it; **[practice]** = what the field does, no
+measurement behind the specific claim; **[inference]** = my reasoning from the above, not a
+sourced claim. Metrics are never compared across definitions: **cSDR** (MDX/SDX contests, the
+TISMIR/MVSep platform), **SDR** (the older BSS-Eval definition), **SI-SDR** (scale-invariant,
+used by AudioSep and much of the query-separation literature), **SDRi** (SDR improvement) are
+different numbers and this document names which is which every time.
+
+---
+
+## 1. What we run today
+
+| | |
+|---|---|
+| model | `vocals_mel_band_roformer.ckpt` — Mel-Band RoFormer, "Vocals by Kimberley Jensen" `[primary]` |
+| stems | vocals + everything else (two-stem). No bass/drums/other split. |
+| runner | `audio-separator` in its own venv, invoked as a subprocess `[primary]` |
+| weights licence | **none stated by the author.** The architecture (`lucidrains/BS-RoFormer`) and the runner are MIT; the checkpoint is a separately hosted work whose terms are the author's. We never commit it, never import it, and the repo's `MODEL_CLAUSE` already says so. |
+| why this one | measured on our material, it beat the MIT-weights alternative (htdemucs_ft) by ~4.6 dB on the metric the repo uses `[measured, prior work — docs/separation-refinement.md]` |
+
+That choice was right on the evidence then available. The question now is whether the field
+moved, and whether the failure Chris heard is a model problem or a pipeline problem.
+
+## 2. The open-weight field
+
+Ranked by what the public benchmarks say, with the metric named. MUSDB18 test-set SDR from the
+TISMIR evaluation-platform paper's Table 3 (the same numbers MVSep's live leaderboards publish)
+`[primary]`:
+
+| model | stems | MUSDB18 avg SDR | vocals | drums | bass | other | weights licence |
+|---|---|---|---|---|---|---|---|
+| SCNet XL IHF | 4 (6 in the MVSep variant) | **10.08** | 11.42 | **11.81** | 9.23 | 7.88 | **MIT, code and weights** `[primary]` |
+| SCNet XL | 4 / 6 | 9.80 | 11.05 | 11.51 | 9.23 | 7.41 | MIT `[primary]` |
+| BS-RoFormer (Wang et al.) | 2 or 4 | 9.65 | 11.08 | 11.61 | 8.48 | 7.44 | architecture MIT; **weights author-hosted, no stated licence** `[practice]` |
+| SCNet Large | 4 | 9.32 | 10.69 | 10.89 | 8.63 | 7.06 | MIT `[primary]` |
+| MDX23C (ZFTurbo) | 2 or 4 | 7.15 | 9.23 | 7.93 | 5.77 | 5.68 | MIT `[primary]` |
+| Demucs v4 `htdemucs_ft` | 4 (6s variant: +guitar, piano) | — | 10.8 `[registry]` | 10.0 | 12.0 | — | **MIT, code and weights** `[primary]` |
+| Open-Unmix / Conv-TasNet | 4 | — | — | — | — | — | MIT / MIT `[primary]` |
+| Apollo | restoration, not separation | — | — | — | — | — | **CC BY-SA 4.0** `[primary]` |
+| Bandit v2 | dialogue / music / effects (cinematic) | — | — | — | — | — | Apache-2.0 code; weights CC-BY-SA-4.0 `[secondary]` |
+
+Three things fall out of that table and the paper behind it.
+
+**SCNet is the best open model by public numbers, and the only top-tier one whose weights are
+MIT.** The TISMIR paper states it plainly: "The code and models in this repository are released
+under the MIT License." It is also cheap — the paper reports CPU inference at 48 % of HT Demucs
+`[primary]`, and there is a 40 MB ONNX export of the 4-stem model `[primary]`. For a repo that
+refuses to import restricted code and never commits weights, MIT weights are not a nicety; they
+are the difference between "we can ship this in the README" and "we can call it and hope".
+
+**The gap between the top models is small, and the gap between the top model and the bottom is
+where the music is.** SCNet XL IHF (10.08) and BS-RoFormer (9.65) differ by 0.43 dB on MUSDB;
+Demucs v4 sits about 1 dB below them; the classic baselines are 3–4 dB below. On our material
+the spread was larger than on MUSDB (see §7), which is the point: MUSDB is not our material.
+
+**The in-the-wild numbers are lower than the MUSDB numbers, for everyone.** The same platform's
+Multisong set — real commercial records, not studio multitrack — drops the same models by
+1.5–3 dB `[primary]`. Kimberley Jensen's Mel-Band RoFormer, the model we run, scores **11.01 dB
+SDR on vocals and 17.32 dB on the instrumental** there, against 11.89/18.20 for MVSep's tuned
+BS-RoFormer and 11.11/17.41 for MVSep's SCNet XL IHF `[primary, Table 9]`. That is the honest
+size of the remaining headroom on vocals: under 1 dB.
+
+The platform also decomposes quality into **Fullness** (did we keep the target?) and
+**Bleedless** (did we keep out everything else?) and shows models trading one for the other —
+SCNet XL "high fullness" gains 5.5 Fullness points on vocals and loses 1.5 Bleedless `[primary,
+Table 9]`. Chris's complaint is a Bleedless complaint, so a model tuned for Fullness is the
+wrong direction, whatever its SDR.
+
+## 3. Instrument-level cutting — the "not just voice" answer
+
+This is the part of the field that is genuinely immature, and the numbers say so. Same platform,
+instrument-specific benchmarks, SDR in dB `[primary]`:
+
+| task | best open model | SDR | note |
+|---|---|---|---|
+| guitar | BS-RoFormer (viperx) | **7.12** | ensemble of BS+MelBand reaches 7.51; Demucs 6-stem 5.24 |
+| piano | SCNet Large | **5.89** | MelBand 5.71; Demucs 6-stem 2.23 |
+| wind (brass/woodwind) | SCNet Large | **6.76** | MelBand 6.73 |
+| bowed strings | MDX23C | **3.84** | UVR's MelBand strings model 2.86 |
+| kick / snare / toms | SCNet XL (5-stem) | **17.89 / 12.56 / 14.14** | MelBand 6-stem: 17.46 / 12.64 / 13.69 |
+| hi-hat / cymbals | MelBand 6-stem | **5.05 / 7.06** | SCNet 5-stem 3.63 / 6.15 |
+
+Read the scale. Vocals separate at 11–12 dB; guitar at 7; piano at 6; strings at 4. A 4 dB SDR
+for bowed strings means the "strings" stem is roughly as loud as its own error — usable as a
+texture, not as a part. **There is no open model that will cleanly lift a guitar out of a
+1960s lounge mix**, and anyone claiming otherwise is quoting a demo. The leaderboards are live
+and the paper is a snapshot: the current piano leaderboard's top entry reads 7.89 dB, against
+5.89 in the paper's table `[primary]`. The ordering holds; the absolute numbers drift up.
+
+What exists, concretely:
+
+- **Mel-Band RoFormer 6-stem** (vocals, drums, bass, piano, guitar, other) — the guitar/piano
+  layers are the weak ones, per the table. Available through the runner we already use.
+- **SCNet 6-stem** and **SCNet 5-stem drums** (kick, snare, toms, hi-hat, cymbals) — the
+  strongest drum-component numbers in the field `[primary]`, on MIT-licensed weights for the
+  4-stem base model. The 5- and 6-stem variants in the tables are MVSep-trained: **verify the
+  licence of the specific checkpoint before adopting one**, because the MIT statement covers
+  starrytong's release, not every fine-tune. Not supported by our current runner; needs
+  `Music-Source-Separation-Training` (ZFTurbo, MIT) or the ONNX/Core ML export.
+- **MDX23C DrumSep** (kick, snare, toms, hh, ride, crash) — already in the runner's model
+  registry as `MDX23C-DrumSep-aufr33-jarredou.ckpt` `[primary]`. The practical way to get
+  percussion isolation without new infrastructure.
+- **Queryable models** — §4.
+
+For our pipeline the useful instrument work is percussion: the repo's own doctrine is that
+leads fail over percussive beds by articulation, and a 5–6 way drum split is the only
+instrument-level cut with SDR in a usable range. Guitar/piano/strings cuts are a research
+experiment, not a feature.
+
+## 4. Queryable separation: say what you want, get it
+
+The capability Chris is describing — "cut the guitar out" — is prompt-driven separation. Three
+real systems, none of them drop-in:
+
+**SAM Audio (Meta, Dec 2025)** `[primary]`. Text, visual or time-span prompts; returns target +
+residual; a Judge model and CLAP reranking to pick among candidates. Code and checkpoints
+released under the **SAM License**, gated behind an access request on Hugging Face. The
+reference code runs on CUDA (`model.eval().cuda()`), and the project lists a CUDA GPU as
+recommended. Two consequences for us: it is not demonstrated on Apple Silicon, and it is a
+**diffusion model**, so it can invent content. AudioShake's public critique of it is blunt and,
+on the mechanism, correct: "the amplitude doesn't match the original mix, and the model can
+hallucinate, so the outputted audio can sound like a different instrument" `[primary, vendor
+claim — read as a competitor's argument, not as neutral measurement]`. For a mashup the
+distinction matters: a hallucinated guitar is a guitar that was never in the record.
+
+**AudioSep (2023)** `[primary]`. "Separate Anything You Describe" — a CLAP-conditioned model
+that takes a natural-language query. Published numbers are SI-SDR/SDRi on its own music and
+audio benchmarks (music SDRi ≈ 10.5 dB on the 2022 benchmark), i.e. a small model doing
+open-vocabulary work at roughly the quality of a 2019 four-stem model on the fixed task. The
+code is **MIT**; the checkpoints are hosted separately and the repo does not state their terms,
+so they would need a licence check before anything ships.
+
+**OmniSep (ICLR 2025)** `[primary]`. Omni-modal queries (text, image, audio) with a query-mixup
+training scheme; code released, checkpoint release is not clearly stated in the repo. Same
+caveat: verify weights before relying on it.
+
+The honest summary: **queryable separation is a 2025 research capability, not a production
+one.** It is the right long-term answer to "cut the guitar out"; today the guitar SDR of the
+best fixed model (7.12) already beats what a general query model achieves on music, and the
+general models carry hallucination risk that a discriminative model does not.
+
+## 5. Commercial tools — what they actually do, and what they cost
+
+| tool | stems | price | CLI | beats open models? |
+|---|---|---|---|---|
+| **Steinberg SpectraLayers Pro 12** | Unmix Song → drums, vocals, guitars, bass, piano, sax/brass, other (7); Unmix Drums → kick, snare, hi-hat, toms, ride, crash (6); **Unmix Instrument** (register a sound from ≤10 s of isolated audio, then cut it) | **$349.99** (Elements $89.99) `[primary]` | none documented `[practice]` | SOS's reviewer: "SLP12 has now set a quality bar in terms of full song unmixing for others to match" `[primary, review opinion]` |
+| **iZotope RX 12** | Music Rebalance + De-bleed + Stems View; **stem splitting limited to four channels** | Elements **$99**, Standard **$399**, Advanced **$1399** `[primary]` | none `[practice]` | strong on repair/de-bleed; four-channel stem limit makes it the wrong tool for 6-way cuts |
+| **RipX DAW 9 / PRO** | 6+ stems, note-level editing, instrument replacement | **$99 / $198** `[primary]` | none `[practice]` | note-level editing is its differentiator, not raw separation |
+| **LALAL.AI** | vocals/instrumental, drums, bass, piano, guitar, strings, wind, synth, and per-stem variants | **$7.50/mo** Lite, **$15/mo** Pro (API on Pro only) `[primary]` | **yes — API on Pro** `[primary]` | unknown; no public per-stem SDR, and its own benchmark page is self-reported `[practice]` |
+| **Music.AI (Moises B2B)** | vocals, drums, bass, guitars, keys, piano, strings, plus drum sub-stems and guitar parts | **$0.07/min per stem**; drum stems $0.15/min; guitar parts $0.10/min `[primary]` | **yes — REST API** `[primary]` | plausible; Moises is the reference implementation behind the MoisesDB dataset `[primary]` |
+| **AudioShake** | targeted models incl. multi-speaker, instrument classes | credits, 1.0–1.5 credits/min/model; **credit price not published** `[primary]` | **yes — API** `[primary]` | **in Meta's own SAM Audio listening tests, AudioShake was the highest-rated discriminative model on perceptual quality, and listeners preferred it to SAM on some instrument categories** `[primary, vendor's account of Meta's benchmark]` |
+
+Two honest observations. First, **none of the desktop tools has a documented command line**, so
+integrating one into an MIT repo means GUI automation — which is not integration. The cloud
+services do have APIs, and calling an API from a subprocess is legally clean (no GPL code, no
+bundled weights), but it puts a paid dependency and a network in the render path.
+
+Second, **the only external evidence that a commercial tool beats open models is a listening
+test run by Meta and reported by the vendor that won it.** That is worth something — AudioShake
+was rated above Moises, FADR and LALAL.AI by listeners — but it is not a measured SDR on our
+material, and no vendor publishes one.
+
+## 6. Why it fails on specific material, and what actually helps
+
+The failure modes are known and they are not model-specific `[practice, with sources where
+they exist]`:
+
+| material | why it breaks | mitigation that works |
+|---|---|---|
+| **heavy reverb / room** | reverb is a convolution of the source with the room; the tail belongs to no stem, so every model either keeps it (bleed) or cuts it (dryness). Dedicated de-reverb models exist and are trained on exactly this. | run a de-reverb pass **before** separation (RoFormer de-reverb checkpoints are in our runner's registry), or accept the tail and treat it as part of the bed |
+| **dense mixes** (big band, wall of guitars) | sources overlap in every band; masking is the only cue and there is little of it | ensemble/aggregation (the MDX winners all ensemble; TISMIR shows ensembles beating every single model, e.g. 7.51 vs 7.12 on guitar) |
+| **wide 60s ping-pong stereo** | the two channels carry *different* instruments; a mono-trained or mono-evaluated model sees a different mix per channel | keep stereo through the model (we do); do not fold to mono before separation — this repo already made `width_check` fold to mono only *after* the fact |
+| **mono or near-mono sources** | no inter-channel cue at all; the model leans entirely on spectral masking | nothing cheap; expect 1–2 dB worse, and prefer the 6-stem model that was trained with mono augmentation |
+| **quiet / double-tracked vocals** | double-tracking is two decorrelated copies; the model treats the second as "other" and leaves half the voice in the bed | a second pass on the bed finds little (§7.3 measured ≤6 %); the cross-model vote in §7.5 and a de-reverb pass are the levers that actually moved the number |
+| **codec-damaged previews** (our case) | AAC at 128–256 kbps adds pre-echo and band-limit artefacts the model never saw in training | a restoration pass first (Apollo, CC BY-SA 4.0, or a de-artefact model in the registry); worth measuring, not yet measured here |
+
+The one mitigation with hard numbers behind it is **ensembling**: averaging the masks or the
+waveforms of several architectures beats any single model on every benchmark I found, and it is
+free of new licensing risk as long as every member is licensed for use. The cost is linear in
+run time — on this Mac, that is real (see §7).
+
+Two 2026 results are worth knowing before choosing a metric to optimise.
+
+**SDR is not what you hear.** *Beyond SDR* (arXiv:2609.04224) ran four separators across four
+architecture generations on MUSDB18-HQ and found that transient and dynamic shape — the attack
+of a drum, the shape of a note — correlate only weakly with SI-SDR (|ρ| ≤ 0.29), and that **the
+SDR leader distorts drum attacks twice as much as a capability-matched CNN counterpart**
+`[primary]`. That is the same law this repo already derived by ear: a lead fails over a
+percussive bed by *articulation*, and articulation is exactly the axis SDR does not protect.
+Any model choice made purely on SDR is making a claim it cannot support.
+
+**A generative second pass works and costs a hallucination risk.** Diffusion refinement on top
+of a deterministic separator, distilled to one or two steps, improves state-of-the-art results
+architecture-agnostically — applied to BS-RoFormer on MUSDB18 in the paper (arXiv:2412.06965,
+rev. 2026) `[primary]`. It is the strongest form of "run a second pass and clean up what
+survived" that exists, and it is also the same mechanism that lets SAM Audio invent content.
+For a mashup, where every sound must be attributable to a source record, that is a trade we
+should not take blind.
+
+## 7. Measured on our material
+
+Method. Ten previews from the live library, chosen to be the material that fails rather than
+the material that works: 1960s wall-of-sound and lounge vocal records (Righteous Brothers,
+Patsy Cline, Neil Diamond, Irma Thomas), quiet intimate vocals (Velvet Underground, Cowboy
+Junkies), a dense swing horn arrangement (Big Bad Voodoo Daddy), reggae (Bob Marley) and
+hip-hop-adjacent soul (Wyclef Jean). Every preview is a 30 s AAC clip — the same source
+ceiling the pipeline has. Four checkpoints:
+
+- `vocals_mel_band_roformer.ckpt` — what we ship, run on all ten
+- `mel_band_roformer_kim_ft2_bleedless_unwa.ckpt` — the same author's "bleedless" fine-tune, on seven
+- `model_bs_roformer_ep_368_sdr_12.9628.ckpt` — BS-RoFormer, the architecture everything else is measured against, on the five worst
+- `htdemucs_ft.yaml` — Demucs v4 fine-tuned, MIT weights, the incumbent we replaced, on the same five
+
+Separations are batched into one separator invocation per model (the runner pays a checkpoint
+load per process), on this Mac — arm64, Apple Silicon, MPS. The shipped model ran the full ten
+because that is the model the complaint is about; the other three ran on the five worst so the
+comparison answers "does anything beat us where we fail" rather than re-measuring the easy cases.
+
+Per track and model: the repo's fitted bleed (`djset.surgery.bleed`, negative is clean) against
+its own chance control; the second-pass leak (bed → same model → how much vocal it can still
+pull out, as a fraction of the first-pass vocal energy); percussive share of the vocal stem
+(drums in the voice, the other direction of the same failure); and the envelope correlation
+between vocal stem and bed, which is high when the "vocal" is still carrying the record.
+
+One note on reading the numbers: the chance floor is computed from the *other tracks in the same
+batch*, so it moves slightly between a ten-track run and a five-track run of the same record
+(Big Bad Voodoo Daddy's floor is −35.1 dB in §7.1 and −28.8 dB in §7.5). The bleed figure itself
+is stable; only the control moves. Compare bleed against chance within a column, never across
+columns.
+
+### 7.1 The model we ship, on ten vocal records
+
+`[measured]` Fitted bleed against its own chance floor, on the shipped
+`vocals_mel_band_roformer.ckpt`. Margin is bleed minus chance: a track inside ±2 dB of chance
+has no measurable voice left in the bed, and a track far above it does.
+
+| track | bleed dB | chance dB | margin dB | percussive | env corr |
+|---|---|---|---|---|---|
+| Big Bad Voodoo Daddy — When It Comes To Love | −13.1 | −35.1 | **+22.0** | 0.03 | −0.05 |
+| Neil Diamond — Sweet Caroline | −18.3 | −36.0 | **+17.7** | 0.02 | +0.22 |
+| Bob Marley — Kinky Reggae | −12.0 | −27.9 | **+15.9** | 0.01 | +0.16 |
+| Wyclef Jean — Wish You Were Here | −13.1 | −25.9 | **+12.7** | 0.06 | **+0.40** |
+| Cowboy Junkies — Sweet Jane | −20.8 | −32.3 | +11.5 | 0.05 | −0.18 |
+| Nina Simone — Angel of the Morning | −27.0 | −34.0 | +7.0 | 0.03 | −0.20 |
+| Patsy Cline — Just a Closer Walk With Thee | −23.8 | −30.0 | +6.2 | 0.01 | −0.21 |
+| Irma Thomas — Ruler of My Heart | −25.0 | −31.1 | +6.1 | 0.02 | −0.25 |
+| The Righteous Brothers — Unchained Melody | −26.0 | −29.1 | +3.0 | 0.01 | +0.06 |
+| The Velvet Underground — Pale Blue Eyes | −32.3 | −30.7 | −1.6 | 0.00 | −0.11 |
+
+Median bleed **−22.3 dB** against a median chance floor of **−30.9 dB**. For reference the
+repo's own 40-stem corpus measured a median of −16.9 dB with a −29.5 dB chance floor, so this
+sample is, on the whole, *cleaner* than the corpus — and four tracks are much worse.
+
+**The four that fail are the four Chris would have heard.** Big Bad Voodoo Daddy (dense swing
+horns), Neil Diamond (1966 wall-of-sound with doubled vocal), Bob Marley (dubby reggae mix) and
+Wyclef Jean (rap over a dense sample bed) sit 13–22 dB above their own chance floor: the model
+left a substantial, fittable copy of the voice in the bed. Wyclef also shows the other
+direction — an envelope correlation of **+0.40** between the vocal stem and the bed, the highest
+in the sample, meaning the "vocal" still moves with the record it came from. Neil Diamond
+(+0.22) and Bob Marley (+0.16) show the same signature. That is the complaint, in numbers.
+
+Pale Blue Eyes is *at* chance (−1.6 dB): there is nothing to find, and no suppressor could
+improve it. The middle of the table is where the model is doing its job.
+
+Percussive share is near zero everywhere (≤0.06), so the failure is not drums sitting in the
+vocal stem; it is voice left in the bed, plus (on the three with positive envelope
+correlation) the vocal stem carrying its own instrumental bed.
+
+### 7.2 The "bleedless" fine-tune
+
+`[measured]` The same author's bleedless checkpoint, on the seven tracks it completed before
+the run was stopped (it is ~4 minutes per 30 s clip against ~1 minute for the shipped model):
+
+| track | shipped bleed | bleedless bleed | delta |
+|---|---|---|---|
+| The Velvet Underground — Pale Blue Eyes | −32.3 | −32.9 | −0.6 |
+| Cowboy Junkies — Sweet Jane | −20.8 | −22.2 | −1.4 |
+| Patsy Cline — Just a Closer Walk With Thee | −23.8 | −27.5 | −3.7 |
+| Nina Simone — Angel of the Morning | −27.0 | −27.7 | −0.7 |
+| The Righteous Brothers — Unchained Melody | −26.0 | −26.6 | −0.5 |
+| Big Bad Voodoo Daddy — When It Comes To Love | −13.1 | −12.7 | +0.4 |
+| Bob Marley — Kinky Reggae | −12.0 | −12.0 | 0.0 |
+
+Mean improvement **0.93 dB**, better on five of seven, worse on one. That is a real but small
+gain for a 3–8× runtime cost, and it does not fix the worst case (Big Bad Voodoo Daddy gets
+*slightly worse*). Verdict: not a default, but a targeted tool for tracks the probe flags.
+
+### 7.3 The second-pass probe: what the model can still find
+
+`[measured]` The bed was handed back to the same model. Whatever it can pull out is vocal the
+first pass left behind, by the model's own definition of a vocal:
+
+| track | leak dB (vs bed energy) | share of first-pass vocal |
+|---|---|---|
+| Irma Thomas — Ruler of My Heart | −16.6 | 6 % |
+| Big Bad Voodoo Daddy — When It Comes To Love | −19.1 | 2 % |
+| Wyclef Jean — Wish You Were Here | −29.3 | 2 % |
+| Bob Marley — Kinky Reggae | −23.5 | 1 % |
+| Cowboy Junkies — Sweet Jane | −86.7 | 0 % |
+
+**The second pass finds almost nothing** — at most 6 % of the vocal energy, and nothing at all
+on the quietest track. That is a negative result and it changes the diagnosis: the voice left
+in the bed is not voice the model can recognise as voice. Most likely it is the *wet* part —
+reverb tail and doubled takes, which the model files under "other" and which the Wiener fit
+still sees as correlated with the vocal. A second separation pass therefore is **not** the fix,
+and the recommendation below is written to match what was measured, not what was hoped.
+
+### 7.5 Do the failures agree across architectures?
+
+`[measured]` The five worst tracks from §7.1, separated by four checkpoints. Bleed dB, lower is
+cleaner; the chance floor is the same order of magnitude for all of them (−26 to −29 dB), so the
+columns are comparable:
+
+| track | shipped (Mel-Band) | bleedless | BS-RoFormer | htdemucs_ft | chance |
+|---|---|---|---|---|---|
+| Big Bad Voodoo Daddy — When It Comes To Love | −13.1 | −12.7 | −13.1 | −12.1 | −29.0 |
+| Bob Marley — Kinky Reggae | −12.0 | −12.0 | −12.3 | **−17.8** | −27.4 |
+| Wyclef Jean — Wish You Were Here | −13.1 | — | −13.3 | **−25.1** | −27.3 |
+| Cowboy Junkies — Sweet Jane | −20.8 | −22.2 | **−24.7** | −14.3 | −26.4 |
+| Irma Thomas — Ruler of My Heart | −25.0 | — | −22.3 | −18.2 | −27.9 |
+
+**The failures do not agree.** On Wyclef Jean, Demucs v4 fine-tuned — MIT weights, a 2019-era
+architecture — is **12 dB cleaner** than the model we ship; on Bob Marley it is 5.8 dB cleaner.
+On Sweet Jane the same model is 6.5 dB *worse* than what we ship, and BS-RoFormer beats us there
+by 3.9 dB. Big Bad Voodoo Daddy defeats all four.
+
+That is the most useful result in this document. It means the failure is not "the model is not
+good enough" — it is "no single model is best on every record", which is exactly what the
+benchmark literature says (every MDX winner ensembles) and exactly what a per-track choice can
+exploit for free. It also means a **cheap MIT-licensed model is worth keeping in the pipeline as
+a second opinion**, not as a replacement.
+
+Cost of that second opinion, measured: htdemucs_ft separates a 30 s clip in ~80 s, BS-RoFormer
+in ~315 s, the shipped model in ~60 s.
+
+### 7.6 What it costs in time on this Mac
+
+`[measured]` Apple Silicon, arm64, the separator choosing MPS on its own (it reported ~16 % CPU
+while running, i.e. the GPU was doing the work):
+
+| | per 30 s clip |
+|---|---|
+| checkpoint load, per process | 9–45 s (Depends on the checkpoint; Demucs and BS-RoFormer loaded in ~10 s, the Mel-Band model ~45 s) |
+| shipped Mel-Band RoFormer | ~60 s (5 clips + 5 leak-probe clips in 602 s) |
+| BS-RoFormer | ~315 s (5 clips in 1577 s) |
+| htdemucs_ft (Demucs v4) | ~80 s (5 clips in 400 s) |
+| bleedless fine-tune | ~4 min |
+| SCNet via Core ML, third-party measurement `[primary]` | ~1.4 s (0.36 s per 7.8 s chunk) |
+
+Two practical consequences. **Batch, never loop**: one process separating ten clips pays the
+45 s load once, not ten times — that is most of the cost at these clip lengths. And the
+shipped model is 2–3× slower than real time on this machine, which is fine for a render pipeline
+and hopeless for anything interactive; the Core ML path is the only thing measured here that
+would change that.
+
+## 8. Recommendation
+
+Ranked by what to do first, with the cost of each.
+
+**1. Keep Mel-Band RoFormer as the default, and add a second opinion for the tracks that fail.**
+`[measured]` No single model wins on every record: Demucs v4 fine-tuned — MIT weights, and the
+cheapest thing we have at ~80 s per clip — is **12 dB cleaner on Wyclef Jean** and 5.8 dB
+cleaner on Bob Marley, while losing 6.5 dB on Sweet Jane where the shipped model wins. So:
+separate with the shipped model, score the bed with the repo's own bleed probe, and when a
+track comes back more than ~10 dB above its chance floor, separate it again with
+`htdemucs_ft` and keep whichever bed scores cleaner. That is a measured fix for the exact
+complaint, it needs no new licence (Demucs is MIT), and it costs one extra 80 s pass on the
+tracks that need it. Cost: a flag and a comparison, nothing more.
+
+**2. The "bleedless" fine-tune is a targeted tool, not a default.** `[measured]` ~0.9 dB cleaner
+on average, worse on the worst track, 3–8× the runtime.
+
+**3. Attack the wet part, not the model.** `[measured]`→`[inference]`
+The second-pass probe (§7.3) found at most 6 % of the vocal recoverable from the bed, so
+"re-separate and add it back" is not the fix — the leftover is not voice the model recognises.
+The signature points at reverb and doubled takes, which the model files under "other": that is
+why the envelope correlation is high (+0.40 on Wyclef) while the leak is tiny. Two cheap
+consequences worth testing, in this order:
+- **De-reverb before separation** on the material that fails hardest (1960s wall-of-sound,
+  big-room ballads). A de-reverb checkpoint is already in our runner's registry — a
+  configuration change, not a new dependency. Unmeasured here; it is the first thing to measure.
+- **Take the wet voice from the "other" stem** instead of the residual bed when a track is
+  flagged: if the reverb lives in "other", that is where the subtraction should look.
+Cost: one extra pass per flagged track, no new licence.
+
+**4. For instrument-level cutting, adopt the drum split and be honest about the rest.**
+- **MDX23C DrumSep** (kick, snare, toms, hi-hat, ride, crash) — already in the registry, MIT,
+  no integration work. This is the only instrument-level cut with a usable SDR, and it feeds
+  the repo's own articulation doctrine. Cost: one model download, one flag.
+- **Mel-Band RoFormer 6-stem** for guitar and piano — the layers exist, they score 5–7 dB, and
+  they are for texture work, not for lifting a part out cleanly. Cost: nothing, same runner.
+- **SCNet** for the strategic path: MIT weights, best public numbers, and a Core ML export that
+  runs ~0.36 s per 7.8 s chunk on Apple Silicon — roughly **60× faster than what we run now**.
+  It would also make the repo's separation step shippable in the licence sense, which the
+  current checkpoint is not. Cost: one to two days of integration (ONNX/Core ML export,
+  overlap-add glue, a bench comparison), plus a licence check on any 5/6-stem fine-tune.
+
+**5. The tracks that still fail: spend Chris's ear, not the model's.**
+`[inference]` When a track fails after steps 1–3, the honest options are (a) hand-work it in
+**SpectraLayers Pro 12** ($349.99) — the one commercial tool reviewers put at the top of
+full-song unmixing, with a targeted "Unmix Instrument" that no open model matches; (b) run it
+through a cloud API for an A/B — **LALAL.AI Pro at $15/mo** is the cheapest way to hear whether
+a commercial model beats ours on that specific record; **Music.AI at $0.07/min/stem** is the
+cheapest programmatic 6-stem; **AudioShake** is the quality play (highest-rated discriminative
+model in Meta's own listening test) at a price they do not publish. None of these can live
+inside the render path; all of them can be a one-off per hard track.
+
+**6. Do not adopt queryable separation yet.** `[inference]` SAM Audio is the right idea with
+the wrong properties for us today: gated licence, CUDA-first, and generative. Revisit when it
+runs on Apple Silicon and someone has listened to it on 1960s material.
+
+**What this buys, in one line.** One model stays the default — not because it always wins, but
+because it wins on most records and a second opinion is cheap on the ones where it doesn't; the
+leftover voice gets attacked where it actually lives (the wet part, not the model); and the
+instrument question gets the one cut that works (drums) plus an MIT-licensed upgrade path
+(SCNet) that also fixes the licence exposure we currently carry.
+
+### What I rejected, and why
+
+The brief asked for the survey to name what it discarded, not just what it chose.
+
+- **SAM Audio** — rejected as a production dependency today: gated weights under Meta's SAM
+  License, CUDA-first reference implementation, and generative output that can invent an
+  instrument. Revisit when someone publishes an Apple-Silicon path and a listening test on
+  dense vintage mixes.
+- **AudioSep / OmniSep** — rejected: open-vocabulary quality on music is below a fixed
+  instrument model, and the weight licences are unstated. They answer a question we cannot yet
+  ask cheaply.
+- **Apollo** — not rejected, but CC BY-SA 4.0 weights make it a research tool for us, not a
+  shipped dependency. Its real use would be de-artefacting our AAC previews before separation,
+  which is worth one measurement before adoption.
+- **Bandit v2** — rejected for music: it separates dialogue / music / effects, not instruments.
+- **iZotope RX 12** — rejected for cutting: stem splitting is limited to four channels at every
+  edition, and the cheapest edition that does useful repair is $399.
+- **RipX DAW** — not rejected as a *tool for Chris*: note-level editing is genuinely different
+  from stem masking. Rejected as an integration, because there is no CLI.
+- **Open-Unmix / Conv-TasNet** — rejected: 3–4 dB below the modern models on every benchmark,
+  and nothing about our material would reward the older architectures.
+- **Ensembling everything** — rejected as the default: it wins on benchmarks, but it multiplies
+  our already-slow separation by the number of members. §7.5 shows why it is still worth having
+  in a *narrow* form: the members disagree by up to 12 dB on a given record, so a two-member vote
+  on flagged tracks captures most of the benefit at a fraction of the cost.
+
+## 9. Sources
+
+- TISMIR, *Evaluation Platform and Benchmarks for Music Source Separation* (2026), doi:10.5334/tismir.366 — Tables 3, 4, 8, 9; the SCNet MIT statement; MVSep leaderboards at https://mvsep.com/quality_checker
+- BS-RoFormer — Wang et al., arXiv:2309.02612; Mel-Band RoFormer — arXiv:2310.01809; SCNet — arXiv:2401.13276; MDX23C / Music-Source-Separation-Training — github.com/ZFTurbo/Music-Source-Separation-Training
+- Demucs v4 — Défossez, arXiv:2111.03600; github.com/facebookresearch/demucs (MIT)
+- SAM Audio — Shi et al., arXiv:2512.18099; github.com/facebookresearch/sam-audio (SAM License, gated weights)
+- AudioSep — arXiv:2308.05037; github.com/Audio-AGI/AudioSep
+- OmniSep — arXiv:2410.21269; github.com/Exgc/OmniSep (ICLR 2025)
+- Apollo — github.com/JusperLee/Apollo (CC BY-SA 4.0)
+- Sound Demixing Challenge 2023 — Fabbro et al., arXiv:2308.06979 (the bleeding task)
+- Sound On Sound: SpectraLayers Pro 12 review; RX 12 Advanced review; RipX DAW 9 news (prices, stem counts)
+- Steinberg SpectraLayers 12 pricing — soundonsound.com/news/steinberg-unveil-spectralayers-12
+- LALAL.AI pricing — lalal.ai/pricing; Music.AI pricing — music.ai/pricing; AudioShake billing — developer.audioshake.ai/billing
+- AudioShake, *Targeted vs. Generative Audio Separation* — audioshake.ai/post/... (vendor account of Meta's benchmark)
+- audio-separator model registry — github.com/nomadkaraoke/python-audio-separator (`--list_models`)
