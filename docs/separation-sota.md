@@ -790,6 +790,66 @@ contamination's level and its share of voiced frames. Both are recorded in `<slu
 alongside the three dB figures. Neither acts on anything: a metric that has now been wrong about
 the only verdict we have does not get to spend 76 s.
 
+### 7.15 A voicing-keyed mask: the lever carries 0.5 dB of the 17.6, and that is arithmetic
+
+`[measured]` §7.14 left a tempting shape. The contamination is unvoiced, stationary and spectrally
+the bed's — a *different object* from the vocal. If it is a different object, attack it directly
+with a mask keyed on voicing instead of re-separating with a bigger model: milliseconds, not 76 s,
+and applicable to every stem the pipeline already makes.
+
+The hazard is the whole design problem: sibilants and plosives are unvoiced too, so a naive
+unvoiced gate eats every *s* and *t*. Five designs, one bench (`bench/voicing_mask.py`), same two
+stems, same mix, no new separation. "Leak removed" is the absolute drop in the resynthesised
+contamination; "kept" is the share of the stem's energy in frames classified as voiced or as
+consonant (unvoiced, transient or high-frequency-localised) that survives.
+
+| design | leak removed (shipped / second) | voiced kept | consonant kept |
+|---|---|---|---|
+| existing gate, level dominance, no voicing | 0.9 / 3.0 dB | 0.83 / 0.86 | **0.64 / 0.71** |
+| protect whole voiced frames | 0.4 / 1.5 dB | 0.94 / 0.95 | 0.91 / 0.93 |
+| harmonic comb over the gate | 0.4 / 1.9 dB | 0.93 / 0.94 | 0.91 / 0.93 |
+| harmonic comb over a coherence mask | 1.1 / 1.1 dB | 0.87 / 0.99 | 0.90 / 0.99 |
+| coherence alone, no comb (smoothstep 0.55–0.85) | 0.5 / 0.7 dB | 0.95 / 1.00 | 0.96 / 1.00 |
+
+**The consonant hazard is real and it is not a tuning problem.** The unguarded gate buys 3.0 dB of
+leak on the second stem by keeping 71 % of the consonants — it eats the third of the sibilance that
+mattered. Every design that protects consonants drops to 2 dB or less.
+
+**Why: the leak is not in bins the voice leaves free.** The mask can only cut where the voice is not,
+so the ceiling is the share of the leak's energy that sits outside the protected bins. Measured
+against the same comb, at three protection widths:
+
+| comb protection | share of bins protected | share of the leak's energy inside them | ceiling on removal |
+|---|---|---|---|
+| > 0.25 (loose) | 21.0 % | **47.4 %** | 2.8 dB |
+| > 0.50 | 14.6 % | 38.8 % | 2.1 dB |
+| > 0.75 (harmonic cores only) | 11.0 % | **23.9 %** | 1.2 dB |
+
+Half the leak lives in the widest protected set; a quarter of it lives in the narrowest. The best
+any voicing-keyed mask can do on the shipped stem is **1.2–2.8 dB**, and the safest one measured
+does **0.5 dB** — 3 % of the 17.6 dB the second model removes, at a cost of 0.2 dB of stem. The
+implementations land under their own ceiling, which is what a correct implementation of a wrong
+idea looks like.
+
+**This corrects §7.14's phrasing.** The contamination is broadband in *character* — it is the bed's
+timbre, spread across the spectrum — but it is **interleaved in frequency** with the voice, not
+segregated from it. It sits in the same bins as the harmonics, quieter. That is why the ear and the
+mask disagree about how separable it is: the ear groups the harmonics into one stream and hears the
+rest as the accompaniment's colour, a *grouping* operation that needs no bin to be empty. A mask
+needs bins the voice does not occupy, and on a continuous vocal there are almost none.
+
+**Verdict: no post-pass.** The safe variant is free and buys 0.5 dB of an inaudible 17.6; the
+variants that buy more eat consonants, which is audible and worse. To get the rest you need a mask
+that predicts *within* a harmonic bin — which is a learned model, which is the 76 s this section
+exists to avoid. Recorded here so the next person who notices the smear is a different object from
+the voice finds out in one script instead of one week.
+
+**The transferable rule, and it is not about audio:** before building an estimator, compute the
+**oracle ceiling** — what the best possible version of your mask could remove given where the
+target's energy actually sits. It is one script, it needs no model, and if the ceiling is not worth
+having, the estimator is already dead. Here the ceiling was 1.2 dB and the target was 17.6, and the
+whole design question collapsed into that ratio.
+
 ## 8. Recommendation
 
 Ranked by what to do first, with the cost of each.
@@ -819,6 +879,13 @@ the listener cannot name is a tax on the machine, not a repair. So:
   the dB says, and the two-axis promotion rule still guards the swap.
 - **Off by default** (`second_opinion=False`), because a second opinion is a diagnostic that tells
   you *which* model fails a record and *how*, not a repair.
+
+**Closed in the ledger, not just in prose.** `djset taste close` now exists and the direction
+*"voicing-keyed post-pass mask for separation smear"* is recorded with its ceiling
+(`ceiling_db: 1.2`, `target_db: 17.6`, `safe_variant_db: 0.5`), so `djset taste closed` answers
+before someone rebuilds the bench. The reader had shipped without a writer, which meant the guard
+could only ever return the one entry typed by hand — fixed, and the writer is tested against the
+reader.
 
 **What would earn the flag back its trigger:** verdicts. One record has been heard and the flag
 disagreed with it. The ledger is where that calibration accumulates, and the anti-overfit rule

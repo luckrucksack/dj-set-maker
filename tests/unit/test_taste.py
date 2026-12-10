@@ -208,3 +208,25 @@ class TestLedger:
         closed = ledger.closed_directions(path)
         assert [e.lead for e in closed] == ["daniel-johnston"]
         assert closed[0].meta["evidence"] == "0 of 18 stems"
+
+    def test_closing_a_direction_writes_what_the_reader_reads(self, tmp_path) -> None:
+        """The reader shipped without a writer, so the guard could only ever return nothing."""
+        path = tmp_path / "ledger.jsonl"
+        event = ledger.close_direction(
+            path,
+            direction="voicing-keyed post-pass mask",
+            why="ceiling is 1.2 dB of a 17.6 dB target",
+            evidence={"ceiling_db": "1.2"},
+        )
+        assert event.kind == "note"
+        closed = ledger.closed_directions(path)
+        assert [e.lead for e in closed] == ["voicing-keyed post-pass mask"]
+        assert closed[0].meta["evidence"] == {"ceiling_db": "1.2"}
+        # And it is not a verdict: a direction is not a pairing, so the replay stays empty.
+        assert ledger.replay(path=path).rows == {}
+
+    def test_closing_a_direction_demands_its_evidence(self, tmp_path) -> None:
+        with pytest.raises(ValueError):
+            ledger.close_direction(tmp_path / "l.jsonl", direction="x", why="  ")
+        with pytest.raises(ValueError):
+            ledger.close_direction(tmp_path / "l.jsonl", direction="  ", why="because")

@@ -50,13 +50,15 @@ def default_path() -> Path:
 class Event:
     """One thing that happened to one pairing.
 
-    ``kind`` is ``"shown"`` (it was rendered and put in front of him), ``"keep"`` or
+    ``kind`` is ``"shown"`` (it was rendered and put in front of him), ``"keep"``, ``"reject"``, or
+    ``"note"`` — a note is about a direction or an event, never a verdict on a pairing, so it never
+    enters the replay.
     ``"reject"`` (he said so). ``why`` carries his own words verbatim — the most valuable
     field in the file, because it is the only place the *reason* is recorded rather than
     inferred.
     """
 
-    kind: Literal["shown", "keep", "reject"]
+    kind: Literal["shown", "keep", "reject", "note"]
     lead: str
     bed: str
     at: str
@@ -119,6 +121,12 @@ def append(
         raise ValueError(f"a pairing needs two track labels, got {lead!r} vs {bed!r}")
 
     path.parent.mkdir(parents=True, exist_ok=True)
+    _write(path, event)
+    return event
+
+
+def _write(path: Path, event: Event) -> None:
+    """Append one event durably: write a copy, fsync, rename over the original."""
     existing = path.read_text() if path.exists() else ""
     if existing and not existing.endswith("\n"):
         existing += "\n"
@@ -134,6 +142,34 @@ def append(
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def close_direction(
+    path: Path | None = None, *, direction: str, why: str, evidence: dict[str, Any] | None = None
+) -> Event:
+    """Close a direction the measurements have settled, with the evidence that settled it.
+
+    A *direction*, not a pairing: no lead and no bed, so it cannot enter the replay as a verdict on
+    anything. This is the writer ``closed_directions`` never had — the reader shipped without one,
+    which made the guard a function that could only ever return an empty list.
+    """
+    direction = direction.strip()
+    if not direction:
+        raise ValueError("a closed direction needs a name")
+    if not why.strip():
+        raise ValueError("a closed direction needs its evidence, or the next bench rebuilds it")
+    path = path or default_path()
+    event = Event(
+        kind="note",  # a note about a direction, never a verdict on a pairing
+        lead=direction,
+        bed="",
+        at=_now(),
+        why=why.strip(),
+        render="",
+        meta={"family": "direction-closed", "evidence": dict(evidence or {})},
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _write(path, event)
     return event
 
 

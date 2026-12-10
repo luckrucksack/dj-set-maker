@@ -270,6 +270,18 @@ def _build_parser() -> _DjsetArgumentParser:
     )
     taste_closed.set_defaults(command_name="taste closed")
 
+    taste_close = taste_sub.add_parser(
+        "close", parents=[common],
+        help="Close a direction, with the evidence: so nobody builds the bench again",
+    )
+    taste_close.add_argument("direction", metavar="DIRECTION", help="What is closed, in a phrase")
+    taste_close.add_argument("--why", required=True, help="The measurement or verdict that settled it")
+    taste_close.add_argument(
+        "--evidence", default=None, metavar="KEY=VALUE", action="append",
+        help="A number that supports it, repeatable (e.g. --evidence ceiling_db=1.2)",
+    )
+    taste_close.set_defaults(command_name="taste close")
+
     taste_report = taste_sub.add_parser(
         "report", parents=[common], help="Which heuristics actually predict his taste"
     )
@@ -1820,6 +1832,19 @@ def _cmd_taste(args: argparse.Namespace, cfg: Config):
             "closed": [{"lead": e.lead, "at": e.at, "why": e.why, "meta": e.meta} for e in closed],
         }
         return 0, _SCHEMA_VERSION, payload, [], [], human
+
+    if args.command_name == "taste close":
+        evidence = {}
+        for item in getattr(args, "evidence", []) or []:
+            key, _, value = item.partition("=")
+            if not key or not _:
+                raise SystemExit(f"--evidence wants KEY=VALUE, got {item!r}")
+            evidence[key.strip()] = value.strip()
+        event = ledger.close_direction(direction=args.direction, why=args.why, evidence=evidence)
+        return 0, _SCHEMA_VERSION, {"closed": event.lead, "at": event.at, "why": event.why,
+                                    "evidence": evidence}, [], [], [
+            f"closed: {event.lead}", f"  why: {event.why}"] + [
+            f"  {k}: {v}" for k, v in evidence.items()]
 
     if args.command_name != "taste report":
         kind = args.command_name.split()[1]
