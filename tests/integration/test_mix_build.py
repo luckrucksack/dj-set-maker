@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import platform
 import sys
 
 import numpy as np
@@ -195,13 +196,17 @@ def test_golden_hash_of_a_fixed_project(tmp_path, fixtures_dir) -> None:
     assert first.checksum == second.checksum, (
         f"two renders of the same project differ: {first.checksum} != {second.checksum}"
     )
-    if sys.platform != "darwin":
+    pinned = GOLDEN_SHA256.get(sys.platform)
+    if pinned is None:
         pytest.skip(
-            "the pin was taken on macOS: a different BLAS/librosa build legitimately changes "
-            "the bytes. The two-render determinism asserted above still holds on every platform, "
-            "which is the property that matters; re-pinning per platform would be a second truth."
+            f"no render pin has been taken on {sys.platform} ({platform.machine()}); the "
+            "two-render determinism asserted above is the cross-platform guarantee, and the "
+            "pin is per platform because resample_poly's last bits differ by CPU architecture."
         )
-    assert first.checksum == GOLDEN_SHA256
+    assert first.checksum == pinned, (
+        f"the renderer's bytes changed on {sys.platform}: {first.checksum} != {pinned}. "
+        "Re-pin only with evidence that the audio did not change (see the notes above)."
+    )
 
 
 def test_the_render_keeps_the_rests_that_are_in_the_material(tmp_path, fixtures_dir) -> None:
@@ -246,4 +251,21 @@ def test_rendering_never_touches_the_source_files(tmp_path, fixtures_dir) -> Non
 # (-138.5 dB, one float32 ULP), LUFS agrees to six decimals, and both files measure
 # -1.000 dBTP. What changed is a 1e-9 dB trim that used to fire on a float comparison at
 # exactly the ceiling and no longer does. Re-pin only with that kind of evidence.
-GOLDEN_SHA256 = "478199bbb97826fce378909010d0da5ca539470612177726bccdb42ec2b79396"
+#
+# One pin per platform, because the render is reproducible on a machine but not identical
+# between CPU architectures. Measured with a stage-by-stage probe on arm64 (macOS) and x86_64
+# (the CI runner): the fixture bytes, the libsndfile decode and the mono->stereo repeat are
+# bit-identical on both, and the divergence appears at `scipy.signal.resample_poly` alone —
+# its polyphase FIR returns last-bit-different float64 on the two architectures (sample 7 of
+# prog_am: 0.044250917 vs 0.044250924), and the stretch/mix/master chain carries that
+# difference to a wholly different file. Same scipy (1.18.1), same numpy, same libsndfile;
+# ffmpeg never enters the path because `decode._read` takes libsndfile first for WAV.
+#
+# So the guarantee is "same machine, same bytes", and it holds on every platform — asserted
+# by the two-render check above, which runs everywhere. The pin then catches a deliberate or
+# accidental change to the renderer on each platform separately. A platform with no pin
+# recorded skips, naming itself, rather than passing on a constant nobody measured.
+GOLDEN_SHA256 = {
+    "darwin": "478199bbb97826fce378909010d0da5ca539470612177726bccdb42ec2b79396",
+    "linux": "9e755b881540d4495c874312437d937881b2c43fb868f5afe1b6be14527b158e",
+}

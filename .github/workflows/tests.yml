@@ -40,7 +40,11 @@ jobs:
       - name: install
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e ".[dev]"
+          # torch and torchaudio are imported by beat_this; nothing here runs on a GPU. Both
+          # come from the CPU index in one command: installing torch alone lets beat_this's
+          # torchaudio requirement resolve against PyPI and pull the CUDA build back in.
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch>=2.4" torchaudio
+          python -m pip install -e ".[dev,server,neural]"
 
       - name: versions
         run: |

@@ -18,9 +18,24 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# The neural tiers are split from `analyze` because allin1's build is fragile and the suite
+# only needs torch + beat_this + lv_chordia to exercise the tempo and chord paths. CI installs
+# `neural` and `server` so those tests run instead of skipping — a test that never runs is
+# worse than none. Measured: with all three present the twelve tests that used to skip pass.
+neural = [
+    "torch>=2.4",
+    "beat-this>=1.0",
+    "lv-chordia>=1.1",
+]
+# `djset/mcp/server.py` imports the SDK at module level; without this extra the server cannot
+# be imported at all and the MCP tests silently skip.
+server = [
+    "mcp>=1.0",
+]
 analyze = [
     "torch>=2.4",
     "beat-this>=1.0",
+    "lv-chordia>=1.1",
     "allin1>=0.1",
 ]
 dev = [
