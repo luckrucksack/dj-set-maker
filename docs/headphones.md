@@ -139,8 +139,11 @@ for curves that do not exist yet. What changed is what the code *claims*, not wh
 
 **A finding to document rather than act on.** 26 of the 27 profiles carry a ≥3 dB band inside the
 7–10.5 kHz pinna region — `beats-studio-pro` has −5.1 dB at 8990 Hz, `hd-650` +5.1 dB at 8800 Hz. Per
-the oratory quote above, correcting a peak there is right and filling a dip is wrong, and the sign of
-the gain says which one AutoEq was doing. Those bands stay exactly as AutoEq produced them:
+the oratory quote above, correcting a peak there is right and filling a dip is wrong. The sign of the
+gain is a hint, not a verdict: AutoEq fits the headphone toward a *target*, and the target carries its
+own pinna shape, so a positive band at 8800 Hz may be following the target rather than filling that
+headphone's dip. Which of the two a given band is doing takes the raw measurement compared against the
+target, device by device — nobody has done that here. Those bands stay exactly as AutoEq produced them:
 second-guessing the reference implementation device by device is a bigger decision than adopting its
 limit, and this module does not make it.
 
