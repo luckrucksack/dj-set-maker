@@ -208,11 +208,13 @@ def test_nyquist_limit_is_reported_not_silently_applied() -> None:
     assert all(f.fc < 7200.0 for f in correction.applied)
 
 
-def test_profile_band_comes_from_its_transport() -> None:
+def test_the_band_is_the_same_on_every_transport() -> None:
+    """AutoEq's 10 kHz fit limit is a property of the measurement, not of the link."""
     bluetooth = load_profile("beats-studio-pro")
     wired = load_profile("sennheiser-hd-600")
-    assert bluetooth.transport == "bluetooth-aac" and bluetooth.band_hz == 16000.0
-    assert wired.transport == "wired" and wired.band_hz == 20000.0
+    assert bluetooth.transport == "bluetooth-aac" and bluetooth.band_hz == 10000.0
+    assert wired.transport == "wired" and wired.band_hz == 10000.0
+    assert bluetooth.band_hz == wired.band_hz
 
 
 def test_an_uncapped_band_above_the_profile_is_flagged() -> None:
@@ -501,7 +503,7 @@ def test_report_carries_the_numbers_the_brief_asks_for() -> None:
     correction = data["correction"]
     assert correction["max_boost_db"] > 0.0
     assert correction["curve"], "the applied gain curve must be in the report"
-    assert data["profile"]["band_applied_hz"] == 16000.0
+    assert data["profile"]["band_applied_hz"] == 10000.0
     assert data["crossfeed"]["preset"] == "bs2b"
 
 
@@ -517,7 +519,7 @@ def test_a_catalogue_entry_needs_no_code_to_be_usable(tmp_path: Path, monkeypatc
     )
     monkeypatch.setenv("DJSET_HEADPHONES_HOME", str(tmp_path))
     profile = load_profile("new-can-2026")
-    assert profile.band_hz == 16000.0 and profile.band_source.startswith("transport")
+    assert profile.band_hz == 10000.0 and profile.band_source.startswith("standard")
     result = render(_pink(SR // 4), SR, Settings(profile="new-can-2026"))
     assert result.report.levels.clipped_out == 0
 
@@ -530,10 +532,10 @@ def test_a_directory_without_a_sidecar_still_loads_and_says_so(tmp_path: Path, m
     )
     monkeypatch.setenv("DJSET_HEADPHONES_HOME", str(tmp_path))
     profile = load_profile("bare-measurement")
-    assert profile.transport == "wired" and profile.band_hz == 20000.0
-    assert profile.band_source == "transport (wired)", (
-        "an unstated transport falls back to wired, and the report says so rather than pretending "
-        "the profile declared a band"
+    assert profile.transport == "wired" and profile.band_hz == 10000.0
+    assert profile.band_source == "standard (AutoEq 10 kHz fit limit)", (
+        "with no band declared, the profile gets the standard fit limit and the report says that "
+        "rather than pretending the profile declared a band or that the transport chose it"
     )
 
 

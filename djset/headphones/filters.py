@@ -9,14 +9,18 @@ is defined by (fc, Q, gain) *and* the rate its coefficients were computed at. A 
 profile, the blind application is 2.19 dB off at 5.3 kHz and 0.50 dB off on average, which is
 audible as a slightly wrong peak in the presence region. Re-deriving is exact and costs nothing.
 
-**The usable band is a limit of the ear, not of the codec.** This was first written the other way
-round, on the assumption that Bluetooth AAC truncates around 16 kHz. Measured with Apple's own
-encoder (`bench/aac_bandwidth.py`), 256 kbps is flat to 20 kHz and only 128 kbps truncates, between
-16 and 18 kHz — so the transport argument does not hold at the bitrate he actually runs. The
-argument that does hold is audibility: adult hearing tops out around 15–17 kHz, so a correction at
-18 kHz has no listener on any link. A profile carries a band, and any filter centred above it is
+**The usable band is a limit of the measurement, not of the codec.** AutoEq's parametric optimizer
+treats everything above 10 kHz as an average rather than a fit, because the response up there is
+dominated by pinna and ear-canal geometry that differs per person — a precise per-individual
+correction there is not meaningful. The band is therefore the same on every link. It was once
+written as a transport cap, on the assumption that Bluetooth AAC truncates around 16 kHz; measured
+with Apple's own encoder (`bench/aac_bandwidth.py`), 256 kbps is flat to 20 kHz and only 128 kbps
+truncates, between 16 and 18 kHz. That measurement was right and the conclusion drawn from it was
+wrong: the codec was never the constraint, and 16 kHz was a number invented to fit a story rather
+than taken from anyone's practice. A profile carries a band, and any filter centred above it is
 dropped — and named in the report, never dropped quietly. Dropping rather than allowing matters
-because a filter is not a switch: a shelf at 18 kHz leaks its skirt down into 10–14 kHz.
+because a filter is not a switch: a shelf at 12 kHz leaks its skirt down into the range where the
+correction is still a fit.
 
 **The preamp is honoured but not trusted.** AutoEq's preamp is sized for the cumulative boost of
 its own filter set. It is applied here, and then the level is measured and re-pinned downstream
@@ -38,6 +42,7 @@ import numpy as np
 from djset.mix.dsp import Biquad
 
 from .autoeq import AutoEqError, FilterSpec, GraphicCurve, ParametricSet
+from .catalogue import FIT_LIMIT_HZ
 
 __all__ = [
     "Correction",
@@ -76,7 +81,9 @@ class Correction:
     ``curve_db`` is the cascade's own magnitude response on a 1/3-octave grid up to the band
     limit — the "applied gain curve" the render report prints. ``max_boost_db`` is the largest
     value on a dense grid (1/24 octave, 20 Hz..band), so a sharp Q=6 peak cannot hide between
-    two reported points.
+    two reported points. ``above_band_db`` is the largest deviation, signed, that the cascade still
+    applies above the band limit: the skirt of a filter centred inside the band reaches up there,
+    and that is exactly the energy the limit exists to keep out of the fit.
     """
 
     sos: np.ndarray | None            # (sections, 6) float64, or None for a true pass-through
@@ -147,7 +154,7 @@ def design_correction(
     filters: ParametricSet,
     sr: int,
     *,
-    band_hz: float = 20000.0,
+    band_hz: float = FIT_LIMIT_HZ,
     preamp_db: float | None = None,
     label: str = "",
 ) -> Correction:
@@ -208,7 +215,14 @@ def design_correction(
     else:  # pragma: no cover - only when the band is degenerate
         max_boost, max_hz = 0.0, 0.0
 
-    above = float(cascade_db(sos, [20000.0], sr)[0]) if sos is not None else 0.0
+    top = min(NYQUIST_FRACTION * sr, 20000.0)
+    if sos is not None and top > band_hz:
+        # Signed, not absolute: a 3.5 dB cut above the limit and a 3.5 dB boost above it are
+        # different claims about the correction, and reporting |gain| would merge them.
+        above_db = cascade_db(sos, octave_grid(band_hz, top, 24), sr)
+        above = float(above_db[int(np.argmax(np.abs(above_db)))])
+    else:
+        above = 0.0
 
     return Correction(
         sos=sos,

@@ -87,56 +87,68 @@ earlier draft of this section described one as though there were. The curve data
 the composition maths all live in `djset/headphones/`, so an app is a UI over a solved problem
 rather than a second DSP — but until it is built, `djset headphones` is the interface.
 
-## 5. How high does it matter? — measured, not assumed
+## 5. How high does the correction go? — AutoEq's own fit limit
 
-The engine clamps every profile to a transport band, 16 kHz for Bluetooth AAC. The reason written
-into the code was that AAC does not carry content above ~16 kHz. **That reason is half wrong, and
-the bench that checks it is `bench/aac_bandwidth.py`.**
+The engine fits a correction from 20 Hz to **10 kHz**, on every profile and every transport. The
+number is not ours, and the reason has nothing to do with the codec.
 
-Apple's own encoder (`afconvert`, the same AudioToolbox encoder CoreAudio uses for Bluetooth AAC on
-a Mac), 20 s of stereo white noise, decoded back and compared against the source in third-octave
-bands — decoded minus source, in dB:
+**AutoEq's release notes for 2022-09-18**, describing the reworked parametric optimizer:
+
+> "Parametric eq optimizer reworked. The new optimizer supports shelf filters, has a powerful
+> configuration system, run 10x faster, has limits for Fc, Q and gain value ranges and **treats
+> +10 kHz range as average value instead of trying to fix it precisely**."
+
+**oratory1990**, whose measurements every preset here is built from, on why:
+
+> "Why do you never use EQ to remove that drop at around 9-10 kHz on over-ear headphones? That drop
+> is caused by the shape of the pinna, it depends strongly on how your exact ear is shaped. It's
+> also very important for localization. On well designed headphones this drop is always present…
+> when a headphone exhibits a peak in that area (it's often enough just to not exhibit a drop) is
+> very often perceived as hissy, sharp or zingy."
+
+So the rule the field actually follows: **fit 20 Hz–10 kHz; above 10 kHz average rather than fit.**
+The response up there is dominated by pinna and ear-canal geometry that differs per person, so a
+precise per-individual correction is not meaningful — you cannot correct this ear from a measurement
+of somebody else's. The distinction that matters inside that region: **fixing a genuine peak is
+legitimate; filling in the pinna dip is not.** A peak is the headphone being bright, a property of
+the product. The dip is the ear, a property of the listener, and it is used for localization.
+
+It is a limit of the *measurement*, not of the link, so it is 10 kHz on a wired connection too.
+
+**What this replaces, and why the old number was wrong.** An earlier version of this module clamped
+to 16 kHz on Bluetooth and 20 kHz on a wire, on the theory that AAC truncates near 16 kHz. It does
+not, at the bitrate he runs. `bench/aac_bandwidth.py` — Apple's own encoder via `afconvert`, 20 s of
+stereo white noise, decoded back and compared against the source in third-octave bands:
 
 | band | 128 kbps | 256 kbps |
 |------|---------:|---------:|
-| 8 kHz  | +0.3 | −0.2 |
-| 10 kHz | +0.4 | −0.2 |
-| 12.5 kHz | +0.5 | −0.2 |
 | 16 kHz | −1.2 | −0.2 |
 | 18 kHz | **−7.2** | −0.2 |
 | 20 kHz | **−78.5** | −0.2 |
 
-**At 256 kbps the link is flat to 20 kHz.** At 128 kbps the cliff sits between 16 and 18 kHz, and
-above 20 kHz there is nothing at all. Apple Music and Bluetooth A2DP on a Mac negotiate the high
-end, so the honest statement is: *128 kbps AAC truncates around 17 kHz; 256 kbps AAC does not
-truncate anything.* A cap justified by transport alone is therefore wrong at the bitrate he
-actually runs.
+128 kbps truncates between 16 and 18 kHz; 256 kbps — what Apple Music and Bluetooth A2DP negotiate
+on a Mac — is flat to 20 kHz. **The measurement was right and the conclusion drawn from it was
+wrong.** The codec was never the constraint, so no transport cap was ever the standard, and 16 kHz
+was a number invented to fit a story rather than taken from anyone's practice. The audibility
+argument that briefly replaced it — "correct only where there is signal and a listener" — was also
+ours rather than the field's, and it is gone with it.
 
-**The cap survives, on the ear instead.** Adult hearing tops out around 15–17 kHz and falls with
-age, so a correction at 18 kHz is a correction with no listener. That is a different argument and a
-better one, and it is the one the docs should carry.
+**This changes no audio today.** All 27 shipped profiles already stop at 10 kHz: AutoEq's parametric
+exports top out at a 10 kHz high shelf, and not one curve reaches past it. The limit is a guard rail
+for curves that do not exist yet. What changed is what the code *claims*, not what it does.
 
-**And it is a transition band, not a cliff.** A filter is not a switch: a shelf or peak centred at
-18 kHz has a skirt that reaches down into 10–14 kHz, where he does hear, and a Q that rings. So
-"nothing up there matters" is a constraint on *where the correction's energy is allowed to land*,
-not permission to place filters up there freely. Clamping to the band and naming the dropped
-filters in the report is the right shape — the filters that would have leaked get dropped, and the
-ones that remain are the ones whose skirts stay inside the audible region.
+**A finding to document rather than act on.** 26 of the 27 profiles carry a ≥3 dB band inside the
+7–10.5 kHz pinna region — `beats-studio-pro` has −5.1 dB at 8990 Hz, `hd-650` +5.1 dB at 8800 Hz. Per
+the oratory quote above, correcting a peak there is right and filling a dip is wrong, and the sign of
+the gain says which one AutoEq was doing. Those bands stay exactly as AutoEq produced them:
+second-guessing the reference implementation device by device is a bigger decision than adopting its
+limit, and this module does not make it.
 
-**The rule, generalised:** correct only where there is both signal and a listener, and treat the
-top of the band as a place energy must not leak *from*, not as a boundary you may sit on.
-
-**The bottom of the band is the same argument, but the engine does not enforce it — yet, and this
-paragraph has to say so.** Beats Studio Pro cannot reproduce much below ~20 Hz no matter what the
-curve says, and almost no music carries meaningful energy under 30 Hz — the fundamental of a bass
-guitar's low E is 41 Hz, and what sits below that is room rumble, plosives and DC. Boosting 20 Hz on
-a headphone that cannot move that air is the same mistake as boosting 18 kHz into an ear that cannot
-hear it: it spends headroom to produce nothing. **There is no low floor in the code today.**
-`TRANSPORT_BANDS` carries only an upper band, the catalogue has no `floor_hz`, and a profile whose
-lowest band sits at 31 Hz is applied as written. The rule the module should adopt is symmetric with
-the upper cap — a per-profile `floor_hz`, bands centred below it dropped and named in the report —
-and until it does, this paragraph is intent, not behaviour. Headroom spent below the reproduction
-floor is headroom taken from the band that matters.
+**The low end is not capped, and that is the standard too.** AutoEq fits from 20 Hz, and sub-bass is
+where correction is *most* trustworthy — sealed coupling, and little per-ear variation. Bass shelves
+are ordinary practice in every preset set, including the Beats curve's own −3.1 dB shelf at 105 Hz.
+An earlier draft of this section argued for a low floor on the grounds that little music lives below
+30 Hz; that was another invented rule, and it is gone.
 
 ## 6. The Beats question, answered by the catalogue
 
@@ -155,8 +167,8 @@ one:
 relative, and it is the one entry whose gains are not on the same scale as the other 26 (§1). Two
 things it does not claim. The ANC state is **unverified**: Rtings' measurement does not say whether
 noise cancelling was engaged, and the two states are different filters, so no output calls this
-curve ANC-off. And its 16 kHz band is an audibility limit, not a codec limit (§5) — the Bluetooth
-link at 256 kbps carries to 20 kHz; the ear does not.
+curve ANC-off. And its 10 kHz band is AutoEq's fit limit, not a codec limit (§5): above it the
+optimizer averages rather than fits, because the response up there depends on your own ear.
 
 ## 7. What was rejected, and why
 

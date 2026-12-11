@@ -10,15 +10,18 @@ A profile resolves from one of two places, and both are formats somebody else al
    ``profile.json`` sidecar for the things AutoEq does not know (transport, band, display name).
 
 No sidecar and a directory still loads: the name comes from the measurement, the band defaults to
-a wired 20 kHz, and the render report says which assumptions were made. So a catalogue that
-arrives tomorrow works today, and gains its Bluetooth band the moment somebody adds four lines of
-JSON. Neither path needs a code change, which was the point.
+the standard fit limit, and the render report says which assumptions were made. So a catalogue that
+arrives tomorrow works today. Neither path needs a code change, which was the point.
 
-**The ear, not the codec.** Over Bluetooth on a Mac the link is AAC, and the first version of this
-said the link truncates around 16 kHz. Measured (`bench/aac_bandwidth.py`, Apple's own encoder),
-that is true at 128 kbps and false at 256 kbps, which is flat to 20 kHz. So the band is an
-audibility limit — adult hearing tops out around 15–17 kHz — defaulted from the transport and
-overridable, and every render reports the band it applied.
+**The band is a limit of the measurement, not of the link.** AutoEq's parametric optimizer treats
+everything above 10 kHz as an average rather than a fit, because a headphone's response up there is
+dominated by pinna and ear-canal geometry that differs per person, so a precise per-individual
+correction is not meaningful (the quoted sources are in `catalogue.FIT_LIMIT_HZ`). The limit is
+therefore the same on a wired link as on Bluetooth. An earlier version made it a property of the
+transport, on the theory that AAC truncates near 16 kHz: measured with Apple's own encoder
+(`bench/aac_bandwidth.py`), that is true at 128 kbps and false at 256 kbps, which is flat to
+20 kHz. The measurement was right; the conclusion drawn from it was wrong. The band stays
+overridable per profile, and every render reports the band it applied.
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ from .autoeq import (
 )
 from .catalogue import (
     DEFAULT_TRANSPORT,
+    FIT_LIMIT_HZ,
     TRANSPORT_BANDS,
     Profile as CatalogueProfile,
     devices as catalogue_devices,
@@ -171,7 +175,7 @@ def _from_catalogue(entry: CatalogueProfile, *, extra: list[str | Path] | None =
         notes=str(entry.family),
         rig=entry.rig or entry.source,
         target=entry.target,
-        band_source=f"catalogue ({entry.transport})",
+        band_source="catalogue (AutoEq 10 kHz fit limit)",
         from_catalogue=True,
     )
 
@@ -251,12 +255,13 @@ def _profile_from_dir(directory: Path, *, name: str | None = None) -> HeadphoneP
     if "usable_band_hz" in manifest:
         band = float(manifest["usable_band_hz"])
         band_source = "profile"
-    elif transport in TRANSPORT_BANDS:
-        band = TRANSPORT_BANDS[transport]
-        band_source = f"transport ({transport})"
     else:
-        band = TRANSPORT_BANDS[DEFAULT_TRANSPORT]
-        band_source = f"default ({DEFAULT_TRANSPORT}; unknown transport {transport!r})"
+        # Not a transport lookup: every transport resolves to the same fit limit, so the band is
+        # the standard's and the transport only says what the measurement was taken through.
+        band = FIT_LIMIT_HZ
+        band_source = "standard (AutoEq 10 kHz fit limit)"
+        if transport not in TRANSPORT_BANDS:
+            band_source += f"; unknown transport {transport!r}"
     if not 1000.0 <= band <= 20000.0:
         raise ProfileError(f"{manifest_path}: usable_band_hz {band:g} is outside 1000..20000")
 

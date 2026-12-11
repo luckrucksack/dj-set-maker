@@ -205,7 +205,7 @@ def test_beats_studio_pro_is_the_5128_exception() -> None:
     assert "5128" in device.target, device.target
     assert "5128" in device.rig, device.rig
     assert device.anc == "unverified", "the ANC state is unknown and must stay unsaid"
-    assert device.usable_band_hz == 16000.0
+    assert device.usable_band_hz == 10000.0  # AutoEq's fit limit, not a transport cap
 
 
 def test_the_target_survives_every_seam_it_crosses() -> None:
@@ -236,3 +236,23 @@ def test_a_foreign_target_says_so_out_loud() -> None:
     other = hp.HeadphoneChain(hp.Settings(), profile=hp.load_profile("sennheiser-hd-600"))
     other.prepare(44100, 2)
     assert "do not compare" not in " ".join(other.notes).lower()
+
+
+def test_no_profile_is_fitted_above_the_fit_limit() -> None:
+    """AutoEq averages above 10 kHz rather than fitting, so nothing here should aim there.
+
+    The clamp would drop an 11 kHz band and say so, but the shipped catalogue should not be in
+    that state to begin with: a curve that reaches past the limit is a curve built on a different
+    method than the one this module claims to follow.
+    """
+    from djset.headphones import catalogue
+
+    limit = catalogue.FIT_LIMIT_HZ
+    assert limit == 10000.0, "the fit limit is AutoEq's, not a dial to be nudged"
+
+    for device in catalogue.devices():
+        assert device.usable_band_hz == limit, f"{device.id} carries band {device.usable_band_hz}"
+        for band in device.bands:
+            assert float(band["freq"]) <= limit, (
+                f"{device.id}: a band at {band['freq']:g} Hz is above the {limit:g} Hz fit limit"
+            )

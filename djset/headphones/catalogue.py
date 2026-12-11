@@ -29,25 +29,41 @@ from typing import Any
 
 DATA = Path(__file__).with_name("data") / "profiles.json"
 
-#: How far up the spectrum a correction is worth applying. Two separate arguments, and the
-#: measurement (bench/aac_bandwidth.py) only supports the second:
-#:   - transport: Apple's AAC is flat to 20 kHz at 256 kbps and truncates between 16 and 18 kHz
-#:     at 128 kbps, so a transport cap is only right on a low-bitrate link;
-#:   - the ear: adult hearing tops out around 15-17 kHz regardless of link, so a correction at
-#:     18 kHz has no listener either way.
-#: The band below is therefore an audibility limit, not a codec limit. What actually protects the
-#: audible region is that filters centred above it are dropped rather than allowed to leak their
-#: skirts down into 10-14 kHz where he does hear.
+#: How far up the spectrum a correction is fitted. The number is AutoEq's, not ours.
+#:
+#: AutoEq's release notes for 2022-09-18, describing the reworked parametric optimizer: "has limits
+#: for Fc, Q and gain value ranges and treats +10 kHz range as average value instead of trying to
+#: fix it precisely." The reason is neither the transport nor audibility: above roughly 10 kHz a
+#: headphone's measured response is dominated by the shape of the pinna and the ear canal, which
+#: differ per person. oratory1990, whose measurements every preset here is built from, says the
+#: ~9-10 kHz dip "is caused by the shape of the pinna, it depends strongly on how your exact ear is
+#: shaped" and is "very important for localization" — so filling it in for one ear is meaningless.
+#: A genuine peak up there is worth fixing; the dip is not.
+#:
+#: It is therefore a property of the measurement, not of the link: 10 kHz on a wired connection too.
+#: An earlier version made it a per-transport cap (16 kHz on Bluetooth AAC) on the theory that AAC
+#: truncates near 16 kHz. Measured with Apple's own encoder (bench/aac_bandwidth.py), 256 kbps is
+#: flat to 20 kHz — that measurement was right and the conclusion drawn from it was wrong, so no
+#: transport cap was ever the standard and 16 kHz was a number invented to fit a story.
+#:
+#: Filters centred above the limit are dropped rather than left to leak their skirts downward, and
+#: the report names them. All 27 shipped profiles already stop at 10 kHz, so this changes no audio:
+#: it fixes what the code claims, not what it does.
+FIT_LIMIT_HZ = 10000.0
+
+#: Kept as a per-transport mapping because callers look a band up by transport. Every transport now
+#: resolves to the same standard fit limit — the key is a lookup, not a claim about the codec.
 TRANSPORT_BANDS: dict[str, float] = {
-    "bluetooth-aac": 16000.0,
-    "bluetooth-sbc": 15000.0,
-    "bluetooth-ldac": 20000.0,
-    "wired": 20000.0,
-    "usb-c": 20000.0,
+    "bluetooth-aac": FIT_LIMIT_HZ,
+    "bluetooth-sbc": FIT_LIMIT_HZ,
+    "bluetooth-ldac": FIT_LIMIT_HZ,
+    "wired": FIT_LIMIT_HZ,
+    "usb-c": FIT_LIMIT_HZ,
 }
 
-#: The band assumed for a catalogue entry that does not say. Wired, because that is the case
-#: where a full-range correction is honest — and every render prints the band it applied.
+#: The transport assumed for an entry that does not say. It no longer selects a band — every
+#: transport resolves to FIT_LIMIT_HZ — but it is still reported, because it says what the
+#: measurement was taken through.
 DEFAULT_TRANSPORT = "wired"
 
 #: AutoEq's band kinds, mapped onto the three shapes the EQ code can build.
@@ -72,7 +88,7 @@ class Profile:
     preamp_db: float
     bands: tuple[dict[str, Any], ...]
     transport: str = DEFAULT_TRANSPORT
-    usable_band_hz: float = 20000.0
+    usable_band_hz: float = FIT_LIMIT_HZ
     anc: str = "unstated"
     rig: str = ""
     target: str = ""
@@ -137,8 +153,9 @@ def _transport_for(entry: dict) -> tuple[str, float]:
     """Transport and usable band for an entry: explicit if given, else derived from ``family``.
 
     Derivation exists so a catalogue written before the band was a field still gets a sensible
-    cap: "closed, bluetooth, ANC" is not a wire, and correcting it to 20 kHz would be a claim
-    about a link that cannot carry it.
+    answer. Every transport now resolves to the standard fit limit, so the band is the same either
+    way; what the derivation still decides is the transport label, which records what the
+    measurement was taken through.
     """
     family = str(entry.get("family", "")).lower()
     transport = str(entry.get("transport") or "")

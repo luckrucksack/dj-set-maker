@@ -171,41 +171,44 @@ def test_a_larger_manual_boost_asks_for_more_headroom_monotonically() -> None:
         prev = need
 
 
-# --------------------------------------------------------------------------- the transport
-def test_the_top_band_admits_it_is_mostly_inaudible_over_aac() -> None:
-    bluetooth = load_profile(PROFILE)
-    wired = load_profile(WIRED)
+# --------------------------------------------------------------------------- the fit limit
+def test_the_top_band_admits_most_of_it_is_above_the_fit_limit() -> None:
+    """AutoEq fits to 10 kHz and averages above it, so the 16 kHz slider is mostly taste."""
     eq = ManualEQ.from_list([0.0] * 9 + [3.0])
-
-    bt = {r["band"]: r for r in band_reach(bluetooth, eq, SR)}
-    wired_rows = {r["band"]: r for r in band_reach(wired, eq, SR)}
-
-    assert bt["16k"]["carried"] < 0.85, (
-        f"16 kHz band on a 16 kHz-capped link should lose a visible fraction; "
-        f"got {bt['16k']['carried']:.2f}"
-    )
-    assert "codec" in bt["16k"]["note"]
-    assert wired_rows["16k"]["carried"] == pytest.approx(1.0)
-    assert wired_rows["16k"]["note"] == ""
+    for name in (PROFILE, WIRED):
+        rows = {r["band"]: r for r in band_reach(load_profile(name), eq, SR)}
+        assert rows["16k"]["fitted"] < 0.15, (
+            f"{name}: a 16 kHz band should sit almost entirely above the fit limit; "
+            f"got {rows['16k']['fitted']:.2f}"
+        )
+        assert "fit limit" in rows["16k"]["note"]
 
 
-def test_lower_bands_are_fully_carried_on_bluetooth() -> None:
-    profile = load_profile(PROFILE)
+def test_the_fit_limit_does_not_depend_on_the_transport() -> None:
+    """A wired link gets the same numbers as Bluetooth: the limit belongs to the measurement."""
     eq = ManualEQ.from_list([3.0] * 10)
-    rows = {r["band"]: r for r in band_reach(profile, eq, SR)}
-    for band in ("31.5", "63", "125", "250", "500", "1k", "2k", "4k"):
-        assert rows[band]["carried"] == pytest.approx(1.0), f"{band} should be fully carried"
+    bt = {r["band"]: r["fitted"] for r in band_reach(load_profile(PROFILE), eq, SR)}
+    wired = {r["band"]: r["fitted"] for r in band_reach(load_profile(WIRED), eq, SR)}
+    assert bt == wired
 
 
-def test_the_honesty_note_fires_only_where_it_is_true() -> None:
+def test_bands_well_below_the_limit_are_fully_fitted() -> None:
+    eq = ManualEQ.from_list([3.0] * 10)
+    rows = {r["band"]: r for r in band_reach(load_profile(PROFILE), eq, SR)}
+    for band in ("31.5", "63", "125", "250", "500", "1k", "2k"):
+        assert rows[band]["fitted"] == pytest.approx(1.0), f"{band} should be fully fitted"
+    assert rows["4k"]["fitted"] > 0.95
+
+
+def test_the_honesty_note_fires_on_the_top_band_everywhere() -> None:
     from djset.manual_eq import _honesty
 
-    bluetooth = load_profile(PROFILE)
-    wired = load_profile(WIRED)
     with_top = ManualEQ.from_list([0.0] * 9 + [2.0])
-    assert _honesty(bluetooth, with_top), "a 16 kHz boost over AAC must be called out"
-    assert not _honesty(wired, with_top), "over a wire it is a real boost and needs no caveat"
-    assert not _honesty(bluetooth, ManualEQ.flat()), "nothing moved, nothing to warn about"
+    for name in (PROFILE, WIRED):
+        notes = _honesty(load_profile(name), with_top)
+        assert notes, f"{name}: a 16 kHz boost is above the fit limit and must be called out"
+        assert "fit limit" in notes[0]
+        assert not _honesty(load_profile(name), ManualEQ.flat()), "nothing moved, nothing to say"
 
 
 # --------------------------------------------------------------------------- render
@@ -274,4 +277,4 @@ def test_the_report_carries_the_manual_block() -> None:
     assert manual["eq"]["gains_db"][3] == 3.0
     assert manual["composite"]["summed_db"], "the summed curve must be in the report"
     assert manual["headroom"]["needed_db"] > 0.0
-    assert data["profile"]["band_applied_hz"] == 16000.0
+    assert data["profile"]["band_applied_hz"] == 10000.0

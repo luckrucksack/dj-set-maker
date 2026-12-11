@@ -19,12 +19,16 @@ render into clipping, because every slider only adds. So the composite boost is 
 one is reported in dB, and the render says how much of the available headroom that consumed — before
 it decides whether to trim or to limit.
 
-**Over Bluetooth, the top band is nearly a placebo.** Apple's AAC encoder low-passes around 16 kHz,
-and a 16 kHz peaking band with an octave of width reaches past 20 kHz. So on the link Chris actually
-listens over, roughly half of what the 16 kHz slider claims to do is in a region the codec has
-already thrown away. The band still does something — its lower skirt lands where AAC still has
-content — but it is a quarter of the lever the slider implies, and the report says so rather than
-letting the UI imply otherwise.
+**The top band sits above the fit limit, and that is the honest thing to say about it.** AutoEq
+fits a correction up to 10 kHz and averages above it, because a headphone's response up there
+depends on pinna and ear-canal shape that differs per person (the sources are quoted in
+`catalogue.FIT_LIMIT_HZ`). The 16 kHz slider is a taste control in that averaged region — which is
+exactly what the manual EQ is for, and 31.5 Hz-16 kHz is the classic octave layout Chris asked for.
+What it is not is a correction, and `band_reach` reports how much of each band's effect lands above
+the fit limit so a slider that is mostly taste says so with a number instead of implying precision.
+An earlier version of this paragraph claimed Apple's AAC low-passes near 16 kHz and that the band
+was therefore nearly a placebo; the codec claim was measured false at 256 kbps
+(`bench/aac_bandwidth.py`).
 """
 
 from __future__ import annotations
@@ -80,11 +84,6 @@ BAND_LABELS: tuple[str, ...] = (
 #: moving one slider barely touches its neighbour. Narrower Q gives a comb of notches with holes
 #: between them; wider turns ten sliders into one smooth tilt.
 OCTAVE_Q = 1.4142135623730951
-
-#: Where a Bluetooth AAC link stops carrying content, per transport. Used only to describe what a
-#: band can and cannot do — never to silently change the user's setting.
-AAC_CEILING_HZ = 16000.0
-
 
 class ManualEQError(ValueError):
     """The manual EQ was given something it cannot interpret."""
@@ -299,25 +298,24 @@ def headroom(profile: HeadphoneProfile, eq: ManualEQ, sample_rate: int = 44100) 
 def band_reach(
     profile: HeadphoneProfile, eq: ManualEQ, sample_rate: int = 44100
 ) -> list[dict]:
-    """Per band: what it does, and how much of that the transport can carry.
+    """Per band: what it does, and how much of that lands where the correction is a fit.
 
-    The point of this function is the 16 kHz row on a Bluetooth profile. Rather than a footnote,
-    it computes the fraction of *that band's own* boost that lands above the codec's ceiling — so
-    a slider that is half a placebo is reported as half a placebo, with the number that says so.
+    The fit limit is AutoEq's 10 kHz and it applies to every profile, wired or not — it is a
+    property of the measurement, not of the link (see `catalogue.FIT_LIMIT_HZ`). So the interesting
+    row is the 16 kHz band on any profile: above the limit the correction is an average rather than
+    a fit, which makes the top slider taste rather than correction. This reports the fraction of
+    *that band's own* effect that lands below the limit, so a slider that is mostly taste says so
+    with a number.
 
     Measured per band, not on the summed EQ: with all ten bands summed, the 16 kHz band's skirt
     sits under the 8 kHz band's and every row reads high. The grid stops at Nyquist, because a
     biquad's response above Nyquist is an alias rather than a frequency.
     """
-    ceiling = profile.band_hz if profile.transport.startswith("bluetooth") else None
+    limit = float(profile.band_hz)
     nyquist = sample_rate / 2.0
     rows: list[dict] = []
     for index, (label, centre, gain) in enumerate(zip(BAND_LABELS, BANDS_HZ, eq.gains_db)):
         row = {"band": label, "hz": centre, "gain_db": float(gain)}
-        if ceiling is None:
-            row.update({"carried": 1.0, "note": ""})
-            rows.append(row)
-            continue
         # This band alone: one slider, one biquad, no neighbours.
         solo = ManualEQ(gains_db=tuple(gain if i == index else 0.0 for i in range(len(BANDS_HZ))))
         low = max(20.0, centre / 4.0)
@@ -325,14 +323,14 @@ def band_reach(
         grid = np.geomspace(low, high, 600)
         weight = np.abs(10.0 ** (solo.curve_db(grid, sample_rate) / 20.0) - 1.0)
         total = float(weight.sum())
-        carried = 1.0 - (float(weight[grid > ceiling].sum()) / total if total > 0 else 0.0)
-        row["carried"] = round(float(carried), 3)
+        fitted = 1.0 - (float(weight[grid > limit].sum()) / total if total > 0 else 0.0)
+        row["fitted"] = round(float(fitted), 3)
         row["note"] = ""
-        if carried < 0.85:
+        if fitted < 0.85:
             row["note"] = (
-                f"{carried:.0%} of this band's boost sits below the {ceiling / 1000:.0f} kHz "
-                f"your {profile.transport} link carries; the rest is in a region the codec "
-                f"has already discarded"
+                f"{fitted:.0%} of this band's effect sits below the {limit / 1000:.0f} kHz fit "
+                f"limit; the rest is in the region AutoEq averages rather than fits, where the "
+                f"response depends on your own ear — taste, not correction"
             )
         rows.append(row)
     return rows
@@ -447,20 +445,19 @@ def _manual_block(profile: HeadphoneProfile, eq: ManualEQ, sr: int) -> dict:
 
 
 def _honesty(profile: HeadphoneProfile, eq: ManualEQ) -> list[str]:
+    """What the numbers do not say by themselves. Nothing here is a codec warning."""
     out: list[str] = []
-    if not profile.transport.startswith("bluetooth"):
-        return out
     top = eq.gains_db[-1]
     if top != 0.0:
         out.append(
-            f"the 16 kHz band is set to {top:+.1f} dB, but {profile.transport} low-passes near "
-            f"16 kHz — its upper half lands where the codec has nothing, so this band does "
-            f"roughly a quarter of what the slider implies."
+            f"the 16 kHz band is set to {top:+.1f} dB, and 16 kHz is above the "
+            f"{profile.band_hz / 1000:.0f} kHz fit limit: it is a taste setting in the region "
+            f"AutoEq averages rather than fits, not a correction."
         )
     if eq.max_boost_db > 6.0:
         out.append(
             f"the largest manual boost is {eq.max_boost_db:+.1f} dB on top of the correction's "
-            f"own peaks; over a lossy link that is also the band most likely to be coded badly."
+            f"own peaks; that is the band most likely to consume headroom."
         )
     return out
 

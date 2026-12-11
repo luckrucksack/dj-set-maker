@@ -72,7 +72,7 @@
    "source": "oratory1990/over-ear/Sennheiser HD 600",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -146,7 +146,7 @@
    "source": "oratory1990/over-ear/Sennheiser HD 650",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -220,7 +220,7 @@
    "source": "oratory1990/over-ear/Sennheiser HD 6XX",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -294,7 +294,7 @@
    "source": "oratory1990/over-ear/Sennheiser HD 560S",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -368,7 +368,7 @@
    "source": "oratory1990/over-ear/Beyerdynamic DT 770 Pro",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -442,7 +442,7 @@
    "source": "oratory1990/over-ear/Beyerdynamic DT 990 Pro",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -516,7 +516,7 @@
    "source": "oratory1990/over-ear/Beyerdynamic DT 1990 (analytic earpads)",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -590,7 +590,7 @@
    "source": "oratory1990/over-ear/Audio-Technica ATH-M50x",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -664,7 +664,7 @@
    "source": "oratory1990/over-ear/AKG K371",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -738,7 +738,7 @@
    "source": "oratory1990/over-ear/Sony MDR-7506",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "unstated",
@@ -812,7 +812,7 @@
    "source": "oratory1990/over-ear/Sony WH-1000XM4",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "bluetooth-aac",
-   "usable_band_hz": 16000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "unstated",
@@ -886,7 +886,7 @@
    "source": "oratory1990/over-ear/Sony WH-1000XM5",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "bluetooth-aac",
-   "usable_band_hz": 16000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "unstated",
@@ -960,7 +960,7 @@
    "source": "oratory1990/over-ear/Bose QuietComfort 45",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "bluetooth-aac",
-   "usable_band_hz": 16000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "unstated",
@@ -1034,7 +1034,7 @@
    "source": "oratory1990/over-ear/Bose QuietComfort 25",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "unstated",
@@ -1108,7 +1108,7 @@
    "source": "oratory1990/over-ear/Apple AirPods Max",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "bluetooth-aac",
-   "usable_band_hz": 16000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -1182,7 +1182,7 @@
    "source": "oratory1990/over-ear/Beats Pro",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "unstated",
@@ -1256,7 +1256,7 @@
    "source": "oratory1990/over-ear/Beats Solo Pro",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "bluetooth-aac",
-   "usable_band_hz": 16000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "unstated",
@@ -1330,7 +1330,7 @@
    "source": "oratory1990/over-ear/Beats Studio3 Wireless",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "bluetooth-aac",
-   "usable_band_hz": 16000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -1404,7 +1404,7 @@
    "source": "oratory1990/over-ear/Focal Clear",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -1478,7 +1478,7 @@
    "source": "oratory1990/over-ear/Focal Elegia",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -1552,7 +1552,7 @@
    "source": "oratory1990/over-ear/HIFIMAN Sundara (post-2020 earpads)",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -1626,7 +1626,7 @@
    "source": "oratory1990/over-ear/HIFIMAN Arya",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -1700,7 +1700,7 @@
    "source": "oratory1990/over-ear/Philips SHP9500",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -1774,7 +1774,7 @@
    "source": "oratory1990/over-ear/Grado SR60x",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -1848,7 +1848,7 @@
    "source": "oratory1990/over-ear/Grado SR325x",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "n/a",
@@ -1922,7 +1922,7 @@
    "source": "oratory1990/over-ear/Moondrop Para",
    "target": "oratory1990 (Harman over-ear 2018)",
    "transport": "wired",
-   "usable_band_hz": 20000.0
+   "usable_band_hz": 10000.0
   },
   {
    "anc": "unverified",
@@ -1996,7 +1996,7 @@
    "source": "Rtings/Bruel & Kjaer 5128 over-ear/Beats Studio Pro",
    "target": "5128 (AutoEq's Rtings target)",
    "transport": "bluetooth-aac",
-   "usable_band_hz": 16000.0
+   "usable_band_hz": 10000.0
   }
  ],
  "schema": 1,

@@ -23,6 +23,8 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+from .catalogue import FIT_LIMIT_HZ
+
 RAW = "https://raw.githubusercontent.com/jaakkopasanen/AutoEq/master/results"
 DATA = Path(__file__).with_name("data") / "profiles.json"
 
@@ -156,9 +158,11 @@ def build() -> dict:
                 "preamp_db": curve["preamp_db"],
                 "bands": curve["bands"],
                 # The band a correction can honestly reach over the link this headphone is used
-                # on. Bluetooth is AAC on Apple hardware, which does not carry 20 kHz.
+                # on. The band is AutoEq's standard fit limit for every device: above it the
+                # optimizer averages rather than fits, because pinna and ear-canal shape differ
+                # per person. Not a transport property — 256 kbps AAC carries to 20 kHz.
                 "transport": "bluetooth-aac" if "bluetooth" in family else "wired",
-                "usable_band_hz": 16000.0 if "bluetooth" in family else 20000.0,
+                "usable_band_hz": FIT_LIMIT_HZ,
                 "anc": ANC_OVERRIDES.get(model, "unstated" if "ANC" in family else "n/a"),
                 "target": ORATORY_TARGET if folder.startswith("oratory1990/")
                 else RIG_TARGETS.get(folder.split("/", 1)[0], "unstated"),
