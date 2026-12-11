@@ -338,6 +338,25 @@ def _build_parser() -> _DjsetArgumentParser:
                               help="replace a bed a published render was made from")
     clean_parser.set_defaults(command_name="clean-bed")
 
+    # The front end. One stdlib server, three static design directions, no build chain and no
+    # new dependency (docs/gui.md). It reads the stores read-only and serves the pages from
+    # djset/gui/static, so `git pull` is the whole install.
+    serve_parser = root_sub.add_parser(
+        "serve", parents=[common], help="Local web front end: the design fork"
+    )
+    serve_parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="interface to bind (use 0.0.0.0 to reach it from the phone over Tailscale)",
+    )
+    serve_parser.add_argument(
+        "--port", type=int, default=8777, help="port (default 8777)"
+    )
+    serve_parser.add_argument(
+        "--open", action="store_true", help="open the fork page in the default browser"
+    )
+    serve_parser.set_defaults(command_name="serve")
+
     # The mashup studio: one command from two tracks to a measured render. The separation it
     # runs is a subprocess in its own environment (weights licence, see djset/mashup/pipeline.py),
     # and everything it measures is written beside the render rather than kept in a report.
@@ -2661,6 +2680,20 @@ def _cmd_library_credentials(args: argparse.Namespace):
     return 0, _SCHEMA_VERSION, {"path": str(written), "field": field}, [], [], human
 
 
+def _cmd_serve(
+    args: argparse.Namespace,
+) -> tuple[int, int, dict[str, Any], list[dict], list[dict], list[str]]:
+    """Run the local web front end in the foreground until ctrl-c."""
+    from djset.gui.server import serve
+
+    code = serve(
+        host=args.host,
+        port=args.port,
+        open_browser=bool(getattr(args, "open", False)),
+    )
+    return code, _SCHEMA_VERSION, {"host": args.host, "port": args.port}, [], [], []
+
+
 def _dispatch(
     args: argparse.Namespace, cfg: Config
 ) -> tuple[int, int, Any, list[dict], list[dict], list[str]]:
@@ -2698,6 +2731,8 @@ def _dispatch(
         raise UsageError("call the effects rack as: djset effects … (its flags come after the word)")
     if cmd == "clean-bed":
         return _cmd_clean_bed(args)
+    if cmd == "serve":
+        return _cmd_serve(args)
     if cmd == "mashup status":
         return _cmd_mashup_status(args)
     if cmd == "mashup build":

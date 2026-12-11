@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>The Console — djset</title>
+<meta name="color-scheme" content="dark">
+<link rel="stylesheet" href="console.css">
+</head>
+<body>
+<div class="app" id="app">
+
+  <div class="strip">
+    <span class="logo">djset</span>
+    <span class="tag">console</span>
+    <nav class="tabs" id="tabs">
+      <button data-go="browse" class="on">Browse</button>
+      <button data-go="mix">Mix</button>
+      <button data-go="set">Set</button>
+    </nav>
+    <div class="strip-right" id="stripRight"></div>
+  </div>
+
+  <div class="main">
+
+    <section class="browser">
+      <div class="panelhead">Library <span id="libCount">—</span></div>
+      <div class="bsearch">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.6" cy="6.6" r="4.4"/><path d="M10 10l4 4"/></svg>
+        <input id="q" placeholder="FIND" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="bchips" id="bchips"></div>
+      <div class="blist" id="blist"></div>
+    </section>
+
+    <section class="center" id="center">
+
+      <div class="view on" data-view="browse">
+        <div class="deckview">
+          <div class="deckhead">
+            <span class="lbl">Deck preview</span>
+            <b id="pvTitle">—</b>
+            <i id="pvArtist">—</i>
+          </div>
+          <div class="scopewrap">
+            <canvas id="pvWave"></canvas>
+            <div class="scopegrid"></div>
+            <div class="playhead" id="playhead"></div>
+          </div>
+          <div class="readouts" id="pvRead"></div>
+          <div class="deckbtns">
+            <button id="loadA" class="act">Load A</button>
+            <button id="loadB" class="act">Load B</button>
+            <button id="pvPlay" class="act play">Play</button>
+            <span class="hint" id="pvHint"></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="view" data-view="mix">
+        <div class="mixer">
+          <div class="deckpanel" id="deckA"></div>
+          <div class="chan">
+            <div class="chanhead">Mix</div>
+            <div class="xfade" id="xfade"><div class="knob" id="xfadeKnob"></div></div>
+            <div class="chanmeta" id="chanMeta"></div>
+          </div>
+          <div class="deckpanel" id="deckB"></div>
+        </div>
+        <div class="programs">
+          <div class="panelhead">Program <span id="progNote"></span></div>
+          <div class="progrow" id="progrow"></div>
+        </div>
+        <div class="buildstrip" id="buildstrip"></div>
+      </div>
+
+      <div class="view" data-view="set">
+        <div class="setbar">
+          <div class="setid">
+            <span class="lbl">Session</span>
+            <b id="setName">—</b>
+            <i id="setMeta">—</i>
+          </div>
+          <div class="env" id="env"></div>
+        </div>
+        <div class="timeline" id="timeline"></div>
+        <div class="settable" id="settable"></div>
+      </div>
+
+    </section>
+
+    <aside class="info" id="info"></aside>
+  </div>
+
+  <div class="dock">
+    <div class="mini" id="miniA">
+      <span class="lbl">A</span><b>—</b>
+    </div>
+    <div class="transport">
+      <button id="play" class="tp" aria-label="play"><span class="tri">▶</span><span class="pause">❙❙</span></button>
+      <div class="tinfo">
+        <b id="npTitle">—</b>
+        <span id="npArtist">—</span>
+      </div>
+      <div class="scrub" id="scrub"><div id="scrubfill"></div></div>
+      <div class="clock" id="clock">0:00.0</div>
+    </div>
+    <div class="mini right" id="miniB">
+      <b>—</b><span class="lbl">B</span>
+    </div>
+    <div class="meter">
+      <span class="lbl">Master</span>
+      <div class="bars" id="meterBars"></div>
+      <b id="meterVal">—</b>
+    </div>
+  </div>
+
+</div>
+
+<audio id="player" preload="none"></audio>
+<script type="module" src="console.js"></script>
+</body>
+</html>
