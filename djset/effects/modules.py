@@ -394,6 +394,82 @@ class Width(Module):
         return np.stack([mid + side, mid - side], axis=1).astype(np.float32)
 
 
+class Headphones(Module):
+    """Correction for one measured headphone, then an optional crossfeed for stage depth.
+
+    ``model`` is a profile id or name from :mod:`djset.headphones`; the preamp and the biquad bands
+    are applied exactly as measured, because a correction curve that is quietly re-normalised is no
+    longer the measurement. ``crossfeed`` (0..1) mixes a low-passed, slightly delayed copy of each
+    channel into the other — the Bauer arrangement — which is what puts a centred vocal in front of
+    the head instead of inside it. ``width`` scales the side signal after that.
+
+    Both extras are *taste*, not correction: at 0 and 1.0 this module is the measurement alone.
+    """
+
+    def prepare(self, sr: int, channels: int) -> None:
+        super().prepare(sr, channels)
+        from djset.headphones import find
+
+        profile = find(self.p["model"])
+        self.profile_id = profile.id
+        self.profile_name = profile.name
+        biquads: list[Biquad] = []
+        for band in profile.bands:
+            kind = band.get("kind", "peaking")
+            freq = self._clamp(float(band["freq"]))
+            gain = float(band["gain_db"])
+            q = float(band.get("q", 0.707))
+            if kind == "low_shelf":
+                biquads.append(Biquad.low_shelf(sr, freq, gain, q))
+            elif kind == "high_shelf":
+                biquads.append(Biquad.high_shelf(sr, freq, gain, q))
+            else:
+                biquads.append(Biquad.peaking(sr, freq, gain, q))
+        self._sos = _sos_from(biquads) if biquads else None
+        self._zi = np.zeros((len(biquads), 2, channels), dtype=np.float64) if biquads else None
+
+        self._preamp = (
+            10.0 ** (profile.preamp_db / 20.0) if self.p.get("preamp", True) else 1.0
+        )
+        if self._preamp != 1.0:
+            self.notes.append(
+                f"{profile.name}: preamp {profile.preamp_db:+.1f} dB applied (the measurement's own "
+                "headroom, kept so the correction cannot clip before the master stage)"
+            )
+
+        amount = float(self.p.get("crossfeed", 0.0))
+        self._cf = max(0.0, min(1.0, amount)) * 0.5
+        if self._cf > 0.0:
+            b = Biquad.lowpass(sr, self._clamp(700.0), 0.707)
+            self._cf_sos = np.asarray([[b.b0, b.b1, b.b2, 1.0, b.a1, b.a2]])
+            self._cf_zi = np.zeros((1, 2, 2), dtype=np.float64)
+            self._delay = max(1, int(round(0.0003 * sr)))
+            self._dbuf = np.zeros((self._delay, 2), dtype=np.float64)
+        else:
+            self._cf_sos = None
+        self._width = float(self.p.get("width", 1.0))
+
+    def process(self, x: np.ndarray) -> np.ndarray:
+        x = _as2d(x)
+        y = x
+        if self._sos is not None:
+            y, self._zi = sosfilt(self._sos, y, axis=0, zi=self._zi)
+        y = np.asarray(y, dtype=np.float64) * self._preamp
+        if y.shape[1] >= 2 and self._cf_sos is not None:
+            # The opposite channel, low-passed and delayed, is added at ``self._cf``: the two ears
+            # hear the same source with a level and time difference, which is the whole cue.
+            lp, self._cf_zi = sosfilt(self._cf_sos, y[:, ::-1], axis=0, zi=self._cf_zi)
+            buf = np.vstack([self._dbuf, lp])
+            feed = buf[: y.shape[0]]
+            self._dbuf = buf[y.shape[0]:]
+            y = y + self._cf * feed
+        if y.shape[1] >= 2 and self._width != 1.0:
+            mid = 0.5 * (y[:, 0] + y[:, 1])
+            side = 0.5 * (y[:, 0] - y[:, 1]) * self._width
+            y = np.stack([mid + side, mid - side], axis=1)
+        return np.asarray(y, dtype=np.float32)
+
+
 class Autopan(Module):
     """Tempo-synced autopan, including the hard L/R 'pingpong' the stereo era is made of.
 
@@ -629,6 +705,7 @@ MODULES: dict[str, type[Module]] = {
     "bitcrush": Bitcrush,
     "duck": Duck,
     "stretch": Stretch,
+    "headphones": Headphones,
 }
 
 

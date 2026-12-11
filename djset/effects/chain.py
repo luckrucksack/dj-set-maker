@@ -122,6 +122,28 @@ MODULE_SPECS: dict[str, dict[str, Param]] = {
         "width": Param(1.2, lo=0.0, hi=2.5, doc="side gain; 0 = mono, 1 = untouched"),
         "mono_below_hz": Param(0.0, lo=0.0, hi=500.0, unit="Hz"),
     },
+    "headphones": {
+        "model": Param(
+            "beats-studio-pro",
+            kind="str",
+            doc="profile id from djset.headphones (see `djset headphones list`); the measured "
+                "bands and preamp are applied as measured, never re-normalised",
+        ),
+        "preamp": Param(
+            True,
+            kind="bool",
+            doc="apply the measurement's own preamp; false lets the master stage absorb it",
+        ),
+        "crossfeed": Param(
+            0.0,
+            lo=0.0,
+            hi=1.0,
+            doc="Bauer crossfeed amount, 0..1; 0 leaves the measurement alone",
+        ),
+        "width": Param(
+            1.0, lo=0.0, hi=2.5, doc="side gain after crossfeed; 0 = mono, 1 = untouched"
+        ),
+    },
     "autopan": {
         "shape": Param("sine", kind="enum", choices=("sine", "triangle", "pingpong")),
         "rate": Param("1/4", kind="str", doc="beats per cycle ('1/4', '1/2', '1', '1/8') or Hz"),
@@ -198,6 +220,7 @@ MODULE_DOCS: dict[str, str] = {
     "compress": "Feed-forward compressor, soft knee, RMS or peak detector, in dB of gain reduction.",
     "saturate": "tanh / tape (asymmetric + HF loss) / fold waveshaping with a dry-wet blend.",
     "width": "Mid/side width, with an optional mono-below frequency.",
+    "headphones": "Correction for one measured headphone, then optional crossfeed and width.",
     "autopan": "Tempo-synced autopan; 'pingpong' is the hard L/R era, not a sine sweep.",
     "reverb": "Convolution reverb with a synthesised, seeded impulse response (deterministic).",
     "granular": "Overlap-add grain smearing with deterministic jitter and per-grain repitch.",

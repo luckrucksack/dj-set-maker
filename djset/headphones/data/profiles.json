@@ -1,0 +1,2011 @@
+{
+ "devices": [
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 6.5,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 125.0,
+     "gain_db": -2.7,
+     "kind": "peaking",
+     "q": 0.55
+    },
+    {
+     "freq": 8445.0,
+     "gain_db": 3.3,
+     "kind": "peaking",
+     "q": 1.61
+    },
+    {
+     "freq": 522.0,
+     "gain_db": 0.7,
+     "kind": "peaking",
+     "q": 1.02
+    },
+    {
+     "freq": 1298.0,
+     "gain_db": -1.2,
+     "kind": "peaking",
+     "q": 2.14
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -3.1,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 3158.0,
+     "gain_db": -1.8,
+     "kind": "peaking",
+     "q": 3.67
+    },
+    {
+     "freq": 2166.0,
+     "gain_db": 0.9,
+     "kind": "peaking",
+     "q": 3.32
+    },
+    {
+     "freq": 6639.0,
+     "gain_db": 2.2,
+     "kind": "peaking",
+     "q": 5.82
+    },
+    {
+     "freq": 5433.0,
+     "gain_db": -1.2,
+     "kind": "peaking",
+     "q": 5.7
+    }
+   ],
+   "family": "open, wired",
+   "id": "sennheiser-hd-600",
+   "name": "Sennheiser HD 600",
+   "preamp_db": -6.3,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Sennheiser HD 600",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 6.4,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 8800.0,
+     "gain_db": 5.1,
+     "kind": "peaking",
+     "q": 1.42
+    },
+    {
+     "freq": 118.0,
+     "gain_db": -3.1,
+     "kind": "peaking",
+     "q": 0.5
+    },
+    {
+     "freq": 37.0,
+     "gain_db": 0.7,
+     "kind": "peaking",
+     "q": 3.96
+    },
+    {
+     "freq": 3169.0,
+     "gain_db": -1.7,
+     "kind": "peaking",
+     "q": 3.89
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -2.1,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 1227.0,
+     "gain_db": -1.2,
+     "kind": "peaking",
+     "q": 2.53
+    },
+    {
+     "freq": 2055.0,
+     "gain_db": 1.2,
+     "kind": "peaking",
+     "q": 3.23
+    },
+    {
+     "freq": 587.0,
+     "gain_db": 0.4,
+     "kind": "peaking",
+     "q": 1.19
+    },
+    {
+     "freq": 5332.0,
+     "gain_db": -1.1,
+     "kind": "peaking",
+     "q": 5.75
+    }
+   ],
+   "family": "open, wired",
+   "id": "sennheiser-hd-650",
+   "name": "Sennheiser HD 650",
+   "preamp_db": -6.1,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Sennheiser HD 650",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 6.4,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 8800.0,
+     "gain_db": 5.1,
+     "kind": "peaking",
+     "q": 1.42
+    },
+    {
+     "freq": 118.0,
+     "gain_db": -3.1,
+     "kind": "peaking",
+     "q": 0.5
+    },
+    {
+     "freq": 37.0,
+     "gain_db": 0.7,
+     "kind": "peaking",
+     "q": 3.96
+    },
+    {
+     "freq": 3169.0,
+     "gain_db": -1.7,
+     "kind": "peaking",
+     "q": 3.89
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -2.1,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 1227.0,
+     "gain_db": -1.2,
+     "kind": "peaking",
+     "q": 2.53
+    },
+    {
+     "freq": 2055.0,
+     "gain_db": 1.2,
+     "kind": "peaking",
+     "q": 3.23
+    },
+    {
+     "freq": 587.0,
+     "gain_db": 0.4,
+     "kind": "peaking",
+     "q": 1.19
+    },
+    {
+     "freq": 5332.0,
+     "gain_db": -1.1,
+     "kind": "peaking",
+     "q": 5.75
+    }
+   ],
+   "family": "open, wired",
+   "id": "sennheiser-hd-6xx",
+   "name": "Sennheiser HD 6XX",
+   "preamp_db": -6.1,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Sennheiser HD 6XX",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 9.0,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 8983.0,
+     "gain_db": 4.4,
+     "kind": "peaking",
+     "q": 2.63
+    },
+    {
+     "freq": 54.0,
+     "gain_db": -5.4,
+     "kind": "peaking",
+     "q": 0.48
+    },
+    {
+     "freq": 1148.0,
+     "gain_db": -1.5,
+     "kind": "peaking",
+     "q": 2.38
+    },
+    {
+     "freq": 491.0,
+     "gain_db": 0.6,
+     "kind": "peaking",
+     "q": 1.23
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -3.9,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 7451.0,
+     "gain_db": 2.0,
+     "kind": "peaking",
+     "q": 3.91
+    },
+    {
+     "freq": 4502.0,
+     "gain_db": -1.7,
+     "kind": "peaking",
+     "q": 6.0
+    },
+    {
+     "freq": 1937.0,
+     "gain_db": 0.9,
+     "kind": "peaking",
+     "q": 3.93
+    },
+    {
+     "freq": 5639.0,
+     "gain_db": -0.9,
+     "kind": "peaking",
+     "q": 6.0
+    }
+   ],
+   "family": "open, wired",
+   "id": "sennheiser-hd-560s",
+   "name": "Sennheiser HD 560S",
+   "preamp_db": -6.6,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Sennheiser HD 560S",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": -3.0,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 6430.0,
+     "gain_db": -4.2,
+     "kind": "peaking",
+     "q": 0.97
+    },
+    {
+     "freq": 3684.0,
+     "gain_db": 6.8,
+     "kind": "peaking",
+     "q": 2.88
+    },
+    {
+     "freq": 213.0,
+     "gain_db": 3.5,
+     "kind": "peaking",
+     "q": 2.46
+    },
+    {
+     "freq": 139.0,
+     "gain_db": -3.9,
+     "kind": "peaking",
+     "q": 4.92
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -5.4,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 93.0,
+     "gain_db": 3.5,
+     "kind": "peaking",
+     "q": 3.0
+    },
+    {
+     "freq": 9561.0,
+     "gain_db": 2.3,
+     "kind": "peaking",
+     "q": 1.86
+    },
+    {
+     "freq": 45.0,
+     "gain_db": -1.3,
+     "kind": "peaking",
+     "q": 1.74
+    },
+    {
+     "freq": 119.0,
+     "gain_db": -2.1,
+     "kind": "peaking",
+     "q": 5.83
+    }
+   ],
+   "family": "closed, wired",
+   "id": "beyerdynamic-dt-770-pro",
+   "name": "Beyerdynamic DT 770 Pro",
+   "preamp_db": -5.1,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Beyerdynamic DT 770 Pro",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 10.1,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 541.0,
+     "gain_db": 3.1,
+     "kind": "peaking",
+     "q": 0.52
+    },
+    {
+     "freq": 64.0,
+     "gain_db": -7.4,
+     "kind": "peaking",
+     "q": 0.38
+    },
+    {
+     "freq": 7731.0,
+     "gain_db": -4.6,
+     "kind": "peaking",
+     "q": 1.06
+    },
+    {
+     "freq": 640.0,
+     "gain_db": 0.6,
+     "kind": "peaking",
+     "q": 2.47
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -9.8,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 7136.0,
+     "gain_db": 3.1,
+     "kind": "peaking",
+     "q": 2.08
+    },
+    {
+     "freq": 5897.0,
+     "gain_db": -4.8,
+     "kind": "peaking",
+     "q": 5.3
+    },
+    {
+     "freq": 4193.0,
+     "gain_db": 1.1,
+     "kind": "peaking",
+     "q": 1.51
+    },
+    {
+     "freq": 9436.0,
+     "gain_db": 2.7,
+     "kind": "peaking",
+     "q": 3.53
+    }
+   ],
+   "family": "open, wired",
+   "id": "beyerdynamic-dt-990-pro",
+   "name": "Beyerdynamic DT 990 Pro",
+   "preamp_db": -6.7,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Beyerdynamic DT 990 Pro",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 6.3,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 148.0,
+     "gain_db": -2.1,
+     "kind": "peaking",
+     "q": 0.34
+    },
+    {
+     "freq": 4154.0,
+     "gain_db": 4.2,
+     "kind": "peaking",
+     "q": 4.02
+    },
+    {
+     "freq": 857.0,
+     "gain_db": 1.5,
+     "kind": "peaking",
+     "q": 0.52
+    },
+    {
+     "freq": 254.0,
+     "gain_db": -0.4,
+     "kind": "peaking",
+     "q": 0.68
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -7.6,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 7370.0,
+     "gain_db": -3.1,
+     "kind": "peaking",
+     "q": 3.39
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -1.4,
+     "kind": "peaking",
+     "q": 4.81
+    },
+    {
+     "freq": 4428.0,
+     "gain_db": 1.7,
+     "kind": "peaking",
+     "q": 5.06
+    },
+    {
+     "freq": 119.0,
+     "gain_db": 0.2,
+     "kind": "peaking",
+     "q": 1.75
+    }
+   ],
+   "family": "open, wired",
+   "id": "beyerdynamic-dt-1990-analytic",
+   "name": "Beyerdynamic DT 1990 (analytic)",
+   "preamp_db": -6.0,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Beyerdynamic DT 1990 (analytic earpads)",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 0.6,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 156.0,
+     "gain_db": -5.2,
+     "kind": "peaking",
+     "q": 0.73
+    },
+    {
+     "freq": 326.0,
+     "gain_db": 5.3,
+     "kind": "peaking",
+     "q": 1.59
+    },
+    {
+     "freq": 7077.0,
+     "gain_db": 2.8,
+     "kind": "peaking",
+     "q": 2.22
+    },
+    {
+     "freq": 3483.0,
+     "gain_db": 2.1,
+     "kind": "peaking",
+     "q": 5.82
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -4.1,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 45.0,
+     "gain_db": -1.1,
+     "kind": "peaking",
+     "q": 1.9
+    },
+    {
+     "freq": 66.0,
+     "gain_db": 1.4,
+     "kind": "peaking",
+     "q": 3.59
+    },
+    {
+     "freq": 787.0,
+     "gain_db": -0.5,
+     "kind": "peaking",
+     "q": 1.79
+    },
+    {
+     "freq": 1640.0,
+     "gain_db": 0.9,
+     "kind": "peaking",
+     "q": 3.41
+    }
+   ],
+   "family": "closed, wired",
+   "id": "audio-technica-ath-m50x",
+   "name": "Audio-Technica ATH-M50x",
+   "preamp_db": -3.1,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Audio-Technica ATH-M50x",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": -2.7,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 182.0,
+     "gain_db": -2.3,
+     "kind": "peaking",
+     "q": 1.23
+    },
+    {
+     "freq": 4038.0,
+     "gain_db": 5.0,
+     "kind": "peaking",
+     "q": 3.6
+    },
+    {
+     "freq": 67.0,
+     "gain_db": 3.1,
+     "kind": "peaking",
+     "q": 1.41
+    },
+    {
+     "freq": 1066.0,
+     "gain_db": -0.8,
+     "kind": "peaking",
+     "q": 2.57
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": 2.4,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 5564.0,
+     "gain_db": -1.6,
+     "kind": "peaking",
+     "q": 3.89
+    },
+    {
+     "freq": 4232.0,
+     "gain_db": 0.9,
+     "kind": "peaking",
+     "q": 5.03
+    },
+    {
+     "freq": 524.0,
+     "gain_db": 0.3,
+     "kind": "peaking",
+     "q": 1.66
+    },
+    {
+     "freq": 2048.0,
+     "gain_db": 0.5,
+     "kind": "peaking",
+     "q": 4.67
+    }
+   ],
+   "family": "closed, wired",
+   "id": "akg-k371",
+   "name": "AKG K371",
+   "preamp_db": -5.6,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/AKG K371",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 10.3,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 5435.0,
+     "gain_db": -3.8,
+     "kind": "peaking",
+     "q": 0.9
+    },
+    {
+     "freq": 847.0,
+     "gain_db": 1.9,
+     "kind": "peaking",
+     "q": 0.7
+    },
+    {
+     "freq": 230.0,
+     "gain_db": 3.7,
+     "kind": "peaking",
+     "q": 2.08
+    },
+    {
+     "freq": 48.0,
+     "gain_db": -9.5,
+     "kind": "peaking",
+     "q": 0.52
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": 3.8,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 7530.0,
+     "gain_db": -1.4,
+     "kind": "peaking",
+     "q": 3.26
+    },
+    {
+     "freq": 2916.0,
+     "gain_db": -1.9,
+     "kind": "peaking",
+     "q": 5.57
+    },
+    {
+     "freq": 3748.0,
+     "gain_db": 2.6,
+     "kind": "peaking",
+     "q": 5.91
+    },
+    {
+     "freq": 4456.0,
+     "gain_db": -1.6,
+     "kind": "peaking",
+     "q": 6.0
+    }
+   ],
+   "family": "closed, wired",
+   "id": "sony-mdr-7506",
+   "name": "Sony MDR-7506",
+   "preamp_db": -5.8,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Sony MDR-7506",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "unstated",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": -4.2,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 143.0,
+     "gain_db": -5.2,
+     "kind": "peaking",
+     "q": 1.1
+    },
+    {
+     "freq": 2289.0,
+     "gain_db": 6.1,
+     "kind": "peaking",
+     "q": 1.57
+    },
+    {
+     "freq": 56.0,
+     "gain_db": 1.2,
+     "kind": "peaking",
+     "q": 1.19
+    },
+    {
+     "freq": 5144.0,
+     "gain_db": -3.2,
+     "kind": "peaking",
+     "q": 6.0
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -1.0,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 407.0,
+     "gain_db": 1.7,
+     "kind": "peaking",
+     "q": 3.14
+    },
+    {
+     "freq": 6715.0,
+     "gain_db": 3.0,
+     "kind": "peaking",
+     "q": 5.99
+    },
+    {
+     "freq": 1007.0,
+     "gain_db": 1.0,
+     "kind": "peaking",
+     "q": 3.41
+    },
+    {
+     "freq": 576.0,
+     "gain_db": -1.2,
+     "kind": "peaking",
+     "q": 3.55
+    }
+   ],
+   "family": "closed, bluetooth, ANC",
+   "id": "sony-wh-1000xm4",
+   "name": "Sony WH-1000XM4",
+   "preamp_db": -6.1,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Sony WH-1000XM4",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "bluetooth-aac",
+   "usable_band_hz": 16000.0
+  },
+  {
+   "anc": "unstated",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": -3.2,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 2448.0,
+     "gain_db": 6.9,
+     "kind": "peaking",
+     "q": 2.46
+    },
+    {
+     "freq": 173.0,
+     "gain_db": -5.6,
+     "kind": "peaking",
+     "q": 0.96
+    },
+    {
+     "freq": 3028.0,
+     "gain_db": -5.4,
+     "kind": "peaking",
+     "q": 2.03
+    },
+    {
+     "freq": 1327.0,
+     "gain_db": 3.3,
+     "kind": "peaking",
+     "q": 0.58
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": 4.9,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 6110.0,
+     "gain_db": -2.3,
+     "kind": "peaking",
+     "q": 5.81
+    },
+    {
+     "freq": 875.0,
+     "gain_db": -1.2,
+     "kind": "peaking",
+     "q": 4.07
+    },
+    {
+     "freq": 1197.0,
+     "gain_db": 1.0,
+     "kind": "peaking",
+     "q": 3.28
+    },
+    {
+     "freq": 63.0,
+     "gain_db": 0.4,
+     "kind": "peaking",
+     "q": 2.13
+    }
+   ],
+   "family": "closed, bluetooth, ANC",
+   "id": "sony-wh-1000xm5",
+   "name": "Sony WH-1000XM5",
+   "preamp_db": -6.2,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Sony WH-1000XM5",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "bluetooth-aac",
+   "usable_band_hz": 16000.0
+  },
+  {
+   "anc": "unstated",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": -1.4,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 161.0,
+     "gain_db": -2.2,
+     "kind": "peaking",
+     "q": 1.15
+    },
+    {
+     "freq": 5490.0,
+     "gain_db": -7.7,
+     "kind": "peaking",
+     "q": 2.06
+    },
+    {
+     "freq": 4242.0,
+     "gain_db": 3.5,
+     "kind": "peaking",
+     "q": 0.24
+    },
+    {
+     "freq": 2328.0,
+     "gain_db": -5.2,
+     "kind": "peaking",
+     "q": 2.15
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -7.0,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 8352.0,
+     "gain_db": 2.9,
+     "kind": "peaking",
+     "q": 1.93
+    },
+    {
+     "freq": 390.0,
+     "gain_db": 0.5,
+     "kind": "peaking",
+     "q": 2.32
+    },
+    {
+     "freq": 6508.0,
+     "gain_db": -1.0,
+     "kind": "peaking",
+     "q": 5.04
+    },
+    {
+     "freq": 70.0,
+     "gain_db": -0.1,
+     "kind": "peaking",
+     "q": 1.97
+    }
+   ],
+   "family": "closed, bluetooth, ANC",
+   "id": "bose-quietcomfort-45",
+   "name": "Bose QuietComfort 45",
+   "preamp_db": -2.2,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Bose QuietComfort 45",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "bluetooth-aac",
+   "usable_band_hz": 16000.0
+  },
+  {
+   "anc": "unstated",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 11.4,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 44.0,
+     "gain_db": -11.3,
+     "kind": "peaking",
+     "q": 0.44
+    },
+    {
+     "freq": 8885.0,
+     "gain_db": 3.1,
+     "kind": "peaking",
+     "q": 2.73
+    },
+    {
+     "freq": 6317.0,
+     "gain_db": -5.7,
+     "kind": "peaking",
+     "q": 5.73
+    },
+    {
+     "freq": 471.0,
+     "gain_db": 2.1,
+     "kind": "peaking",
+     "q": 4.74
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -1.3,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 1321.0,
+     "gain_db": -2.2,
+     "kind": "peaking",
+     "q": 3.62
+    },
+    {
+     "freq": 2242.0,
+     "gain_db": -1.8,
+     "kind": "peaking",
+     "q": 2.57
+    },
+    {
+     "freq": 3113.0,
+     "gain_db": 3.6,
+     "kind": "peaking",
+     "q": 5.38
+    },
+    {
+     "freq": 3879.0,
+     "gain_db": -2.0,
+     "kind": "peaking",
+     "q": 6.0
+    }
+   ],
+   "family": "closed, wired, ANC",
+   "id": "bose-quietcomfort-25",
+   "name": "Bose QuietComfort 25",
+   "preamp_db": -4.4,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Bose QuietComfort 25",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "unstated",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": -3.0,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 7273.0,
+     "gain_db": 3.6,
+     "kind": "peaking",
+     "q": 2.41
+    },
+    {
+     "freq": 218.0,
+     "gain_db": -2.9,
+     "kind": "peaking",
+     "q": 1.41
+    },
+    {
+     "freq": 1031.0,
+     "gain_db": -3.2,
+     "kind": "peaking",
+     "q": 0.99
+    },
+    {
+     "freq": 3185.0,
+     "gain_db": 3.1,
+     "kind": "peaking",
+     "q": 0.56
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -5.5,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 9508.0,
+     "gain_db": 2.7,
+     "kind": "peaking",
+     "q": 2.2
+    },
+    {
+     "freq": 66.0,
+     "gain_db": 0.6,
+     "kind": "peaking",
+     "q": 1.65
+    },
+    {
+     "freq": 4045.0,
+     "gain_db": 2.1,
+     "kind": "peaking",
+     "q": 5.82
+    },
+    {
+     "freq": 4834.0,
+     "gain_db": -1.8,
+     "kind": "peaking",
+     "q": 6.0
+    }
+   ],
+   "family": "closed, bluetooth, ANC",
+   "id": "apple-airpods-max",
+   "name": "Apple AirPods Max",
+   "preamp_db": -4.7,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Apple AirPods Max",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "bluetooth-aac",
+   "usable_band_hz": 16000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 17.1,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 44.0,
+     "gain_db": -17.4,
+     "kind": "peaking",
+     "q": 0.3
+    },
+    {
+     "freq": 2296.0,
+     "gain_db": 9.8,
+     "kind": "peaking",
+     "q": 0.49
+    },
+    {
+     "freq": 2728.0,
+     "gain_db": -15.7,
+     "kind": "peaking",
+     "q": 1.55
+    },
+    {
+     "freq": 405.0,
+     "gain_db": 3.6,
+     "kind": "peaking",
+     "q": 1.56
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": 3.0,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 6604.0,
+     "gain_db": -3.8,
+     "kind": "peaking",
+     "q": 4.79
+    },
+    {
+     "freq": 4059.0,
+     "gain_db": 2.7,
+     "kind": "peaking",
+     "q": 6.0
+    },
+    {
+     "freq": 3230.0,
+     "gain_db": -1.5,
+     "kind": "peaking",
+     "q": 6.0
+    },
+    {
+     "freq": 5631.0,
+     "gain_db": 1.0,
+     "kind": "peaking",
+     "q": 6.0
+    }
+   ],
+   "family": "closed, wired",
+   "id": "beats-pro",
+   "name": "Beats Pro",
+   "preamp_db": -4.2,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Beats Pro",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "unstated",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": -2.0,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 332.0,
+     "gain_db": 1.9,
+     "kind": "peaking",
+     "q": 0.5
+    },
+    {
+     "freq": 3735.0,
+     "gain_db": -4.7,
+     "kind": "peaking",
+     "q": 0.44
+    },
+    {
+     "freq": 2106.0,
+     "gain_db": 5.4,
+     "kind": "peaking",
+     "q": 1.58
+    },
+    {
+     "freq": 5816.0,
+     "gain_db": 5.0,
+     "kind": "peaking",
+     "q": 3.86
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -1.5,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 58.0,
+     "gain_db": -0.4,
+     "kind": "peaking",
+     "q": 1.36
+    },
+    {
+     "freq": 31.0,
+     "gain_db": 0.4,
+     "kind": "peaking",
+     "q": 1.68
+    },
+    {
+     "freq": 163.0,
+     "gain_db": 0.7,
+     "kind": "peaking",
+     "q": 3.66
+    },
+    {
+     "freq": 233.0,
+     "gain_db": -0.4,
+     "kind": "peaking",
+     "q": 2.45
+    }
+   ],
+   "family": "closed, bluetooth, ANC",
+   "id": "beats-solo-pro",
+   "name": "Beats Solo Pro",
+   "preamp_db": -2.1,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Beats Solo Pro",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "bluetooth-aac",
+   "usable_band_hz": 16000.0
+  },
+  {
+   "anc": "unstated",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 7.7,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 327.0,
+     "gain_db": -5.9,
+     "kind": "peaking",
+     "q": 1.56
+    },
+    {
+     "freq": 5209.0,
+     "gain_db": 6.7,
+     "kind": "peaking",
+     "q": 2.64
+    },
+    {
+     "freq": 68.0,
+     "gain_db": -8.1,
+     "kind": "peaking",
+     "q": 0.78
+    },
+    {
+     "freq": 1978.0,
+     "gain_db": 4.3,
+     "kind": "peaking",
+     "q": 2.19
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -2.5,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 3257.0,
+     "gain_db": -1.9,
+     "kind": "peaking",
+     "q": 4.42
+    },
+    {
+     "freq": 666.0,
+     "gain_db": 1.5,
+     "kind": "peaking",
+     "q": 2.52
+    },
+    {
+     "freq": 6665.0,
+     "gain_db": 1.5,
+     "kind": "peaking",
+     "q": 3.92
+    },
+    {
+     "freq": 428.0,
+     "gain_db": -1.1,
+     "kind": "peaking",
+     "q": 4.35
+    }
+   ],
+   "family": "closed, bluetooth, ANC",
+   "id": "beats-studio3-wireless",
+   "name": "Beats Studio3 Wireless",
+   "preamp_db": -6.9,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Beats Studio3 Wireless",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "bluetooth-aac",
+   "usable_band_hz": 16000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 7.3,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 8789.0,
+     "gain_db": 4.5,
+     "kind": "peaking",
+     "q": 1.48
+    },
+    {
+     "freq": 1236.0,
+     "gain_db": -3.8,
+     "kind": "peaking",
+     "q": 2.26
+    },
+    {
+     "freq": 73.0,
+     "gain_db": -3.6,
+     "kind": "peaking",
+     "q": 0.36
+    },
+    {
+     "freq": 4557.0,
+     "gain_db": 3.8,
+     "kind": "peaking",
+     "q": 4.14
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -1.6,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 2219.0,
+     "gain_db": 2.0,
+     "kind": "peaking",
+     "q": 3.33
+    },
+    {
+     "freq": 3136.0,
+     "gain_db": -1.1,
+     "kind": "peaking",
+     "q": 3.33
+    },
+    {
+     "freq": 1563.0,
+     "gain_db": -0.9,
+     "kind": "peaking",
+     "q": 4.71
+    },
+    {
+     "freq": 5934.0,
+     "gain_db": -0.8,
+     "kind": "peaking",
+     "q": 6.0
+    }
+   ],
+   "family": "open, wired",
+   "id": "focal-clear",
+   "name": "Focal Clear",
+   "preamp_db": -5.8,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Focal Clear",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 2.6,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 1159.0,
+     "gain_db": -2.1,
+     "kind": "peaking",
+     "q": 1.0
+    },
+    {
+     "freq": 9158.0,
+     "gain_db": 4.8,
+     "kind": "peaking",
+     "q": 2.01
+    },
+    {
+     "freq": 3780.0,
+     "gain_db": 6.4,
+     "kind": "peaking",
+     "q": 2.26
+    },
+    {
+     "freq": 267.0,
+     "gain_db": -1.8,
+     "kind": "peaking",
+     "q": 0.21
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -1.0,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 156.0,
+     "gain_db": 1.5,
+     "kind": "peaking",
+     "q": 2.73
+    },
+    {
+     "freq": 89.0,
+     "gain_db": -1.1,
+     "kind": "peaking",
+     "q": 2.36
+    },
+    {
+     "freq": 2218.0,
+     "gain_db": 2.0,
+     "kind": "peaking",
+     "q": 5.8
+    },
+    {
+     "freq": 5547.0,
+     "gain_db": -2.4,
+     "kind": "peaking",
+     "q": 6.0
+    }
+   ],
+   "family": "closed, wired",
+   "id": "focal-elegia",
+   "name": "Focal Elegia",
+   "preamp_db": -6.2,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Focal Elegia",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 8.9,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 56.0,
+     "gain_db": -4.5,
+     "kind": "peaking",
+     "q": 0.4
+    },
+    {
+     "freq": 971.0,
+     "gain_db": -1.8,
+     "kind": "peaking",
+     "q": 1.62
+    },
+    {
+     "freq": 2115.0,
+     "gain_db": 2.1,
+     "kind": "peaking",
+     "q": 2.21
+    },
+    {
+     "freq": 8270.0,
+     "gain_db": 1.4,
+     "kind": "peaking",
+     "q": 0.96
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -3.1,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 246.0,
+     "gain_db": -0.6,
+     "kind": "peaking",
+     "q": 1.21
+    },
+    {
+     "freq": 128.0,
+     "gain_db": 0.7,
+     "kind": "peaking",
+     "q": 1.44
+    },
+    {
+     "freq": 59.0,
+     "gain_db": -0.6,
+     "kind": "peaking",
+     "q": 2.26
+    },
+    {
+     "freq": 35.0,
+     "gain_db": 0.2,
+     "kind": "peaking",
+     "q": 1.56
+    }
+   ],
+   "family": "open, wired",
+   "id": "hifiman-sundara-post-2020",
+   "name": "HIFIMAN Sundara (post-2020)",
+   "preamp_db": -6.6,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/HIFIMAN Sundara (post-2020 earpads)",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 5.2,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 1729.0,
+     "gain_db": 5.0,
+     "kind": "peaking",
+     "q": 1.47
+    },
+    {
+     "freq": 183.0,
+     "gain_db": -1.9,
+     "kind": "peaking",
+     "q": 0.36
+    },
+    {
+     "freq": 2814.0,
+     "gain_db": -2.9,
+     "kind": "peaking",
+     "q": 2.64
+    },
+    {
+     "freq": 4688.0,
+     "gain_db": -3.3,
+     "kind": "peaking",
+     "q": 4.56
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -1.6,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 486.0,
+     "gain_db": -1.4,
+     "kind": "peaking",
+     "q": 6.0
+    },
+    {
+     "freq": 567.0,
+     "gain_db": 1.2,
+     "kind": "peaking",
+     "q": 6.0
+    },
+    {
+     "freq": 6505.0,
+     "gain_db": -1.5,
+     "kind": "peaking",
+     "q": 5.97
+    },
+    {
+     "freq": 5750.0,
+     "gain_db": 1.4,
+     "kind": "peaking",
+     "q": 6.0
+    }
+   ],
+   "family": "open, wired",
+   "id": "hifiman-arya",
+   "name": "HIFIMAN Arya",
+   "preamp_db": -5.0,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/HIFIMAN Arya",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 6.5,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 5734.0,
+     "gain_db": -5.7,
+     "kind": "peaking",
+     "q": 2.84
+    },
+    {
+     "freq": 110.0,
+     "gain_db": -3.0,
+     "kind": "peaking",
+     "q": 0.81
+    },
+    {
+     "freq": 2130.0,
+     "gain_db": 3.7,
+     "kind": "peaking",
+     "q": 2.76
+    },
+    {
+     "freq": 412.0,
+     "gain_db": 1.0,
+     "kind": "peaking",
+     "q": 1.39
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -2.4,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 1113.0,
+     "gain_db": -0.6,
+     "kind": "peaking",
+     "q": 2.07
+    },
+    {
+     "freq": 7370.0,
+     "gain_db": 2.1,
+     "kind": "peaking",
+     "q": 5.98
+    },
+    {
+     "freq": 4477.0,
+     "gain_db": -1.7,
+     "kind": "peaking",
+     "q": 6.0
+    },
+    {
+     "freq": 3566.0,
+     "gain_db": 1.3,
+     "kind": "peaking",
+     "q": 6.0
+    }
+   ],
+   "family": "open, wired",
+   "id": "philips-shp9500",
+   "name": "Philips SHP9500",
+   "preamp_db": -6.4,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Philips SHP9500",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 5.8,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 2054.0,
+     "gain_db": -9.5,
+     "kind": "peaking",
+     "q": 2.8
+    },
+    {
+     "freq": 1158.0,
+     "gain_db": 2.0,
+     "kind": "peaking",
+     "q": 0.31
+    },
+    {
+     "freq": 4364.0,
+     "gain_db": -5.7,
+     "kind": "peaking",
+     "q": 5.68
+    },
+    {
+     "freq": 54.0,
+     "gain_db": 0.8,
+     "kind": "peaking",
+     "q": 3.97
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -3.6,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 105.0,
+     "gain_db": -0.6,
+     "kind": "peaking",
+     "q": 1.63
+    },
+    {
+     "freq": 8657.0,
+     "gain_db": 1.3,
+     "kind": "peaking",
+     "q": 3.48
+    },
+    {
+     "freq": 501.0,
+     "gain_db": 0.4,
+     "kind": "peaking",
+     "q": 1.66
+    },
+    {
+     "freq": 939.0,
+     "gain_db": -0.4,
+     "kind": "peaking",
+     "q": 2.57
+    }
+   ],
+   "family": "open, wired",
+   "id": "grado-sr60x",
+   "name": "Grado SR60x",
+   "preamp_db": -6.1,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Grado SR60x",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 8.1,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 85.0,
+     "gain_db": -5.9,
+     "kind": "peaking",
+     "q": 0.52
+    },
+    {
+     "freq": 6174.0,
+     "gain_db": 4.7,
+     "kind": "peaking",
+     "q": 2.45
+    },
+    {
+     "freq": 3352.0,
+     "gain_db": 5.4,
+     "kind": "peaking",
+     "q": 3.57
+    },
+    {
+     "freq": 2117.0,
+     "gain_db": -5.2,
+     "kind": "peaking",
+     "q": 5.27
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -2.3,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 8641.0,
+     "gain_db": 2.1,
+     "kind": "peaking",
+     "q": 3.55
+    },
+    {
+     "freq": 4530.0,
+     "gain_db": -1.8,
+     "kind": "peaking",
+     "q": 6.0
+    },
+    {
+     "freq": 39.0,
+     "gain_db": 1.4,
+     "kind": "peaking",
+     "q": 3.98
+    },
+    {
+     "freq": 55.0,
+     "gain_db": -0.6,
+     "kind": "peaking",
+     "q": 1.87
+    }
+   ],
+   "family": "open, wired",
+   "id": "grado-sr325x",
+   "name": "Grado SR325x",
+   "preamp_db": -6.9,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Grado SR325x",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "n/a",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": 6.7,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 105.0,
+     "gain_db": -2.1,
+     "kind": "peaking",
+     "q": 0.45
+    },
+    {
+     "freq": 1845.0,
+     "gain_db": 2.9,
+     "kind": "peaking",
+     "q": 1.91
+    },
+    {
+     "freq": 3126.0,
+     "gain_db": -3.6,
+     "kind": "peaking",
+     "q": 2.75
+    },
+    {
+     "freq": 6242.0,
+     "gain_db": 2.5,
+     "kind": "peaking",
+     "q": 5.01
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": -6.8,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 8894.0,
+     "gain_db": 1.7,
+     "kind": "peaking",
+     "q": 1.23
+    },
+    {
+     "freq": 580.0,
+     "gain_db": 0.9,
+     "kind": "peaking",
+     "q": 2.81
+    },
+    {
+     "freq": 981.0,
+     "gain_db": -0.8,
+     "kind": "peaking",
+     "q": 3.08
+    },
+    {
+     "freq": 272.0,
+     "gain_db": -0.4,
+     "kind": "peaking",
+     "q": 2.02
+    }
+   ],
+   "family": "open, wired",
+   "id": "moondrop-para",
+   "name": "Moondrop Para",
+   "preamp_db": -6.3,
+   "rig": "over-ear",
+   "source": "oratory1990/over-ear/Moondrop Para",
+   "target": "oratory1990 (Harman over-ear 2018)",
+   "transport": "wired",
+   "usable_band_hz": 20000.0
+  },
+  {
+   "anc": "unverified",
+   "bands": [
+    {
+     "freq": 105.0,
+     "gain_db": -3.1,
+     "kind": "low_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 8990.0,
+     "gain_db": -5.1,
+     "kind": "peaking",
+     "q": 2.02
+    },
+    {
+     "freq": 304.0,
+     "gain_db": 3.8,
+     "kind": "peaking",
+     "q": 0.85
+    },
+    {
+     "freq": 1720.0,
+     "gain_db": -3.0,
+     "kind": "peaking",
+     "q": 1.19
+    },
+    {
+     "freq": 67.0,
+     "gain_db": 6.0,
+     "kind": "peaking",
+     "q": 2.55
+    },
+    {
+     "freq": 10000.0,
+     "gain_db": 0.5,
+     "kind": "high_shelf",
+     "q": 0.7
+    },
+    {
+     "freq": 5052.0,
+     "gain_db": 3.7,
+     "kind": "peaking",
+     "q": 4.43
+    },
+    {
+     "freq": 3394.0,
+     "gain_db": -2.5,
+     "kind": "peaking",
+     "q": 5.33
+    },
+    {
+     "freq": 6509.0,
+     "gain_db": -2.0,
+     "kind": "peaking",
+     "q": 5.62
+    },
+    {
+     "freq": 734.0,
+     "gain_db": 0.7,
+     "kind": "peaking",
+     "q": 3.38
+    }
+   ],
+   "family": "closed, bluetooth, ANC",
+   "id": "beats-studio-pro",
+   "name": "Beats Studio Pro",
+   "preamp_db": -3.8,
+   "rig": "Bruel & Kjaer 5128 over-ear",
+   "source": "Rtings/Bruel & Kjaer 5128 over-ear/Beats Studio Pro",
+   "target": "5128 (AutoEq's Rtings target)",
+   "transport": "bluetooth-aac",
+   "usable_band_hz": 16000.0
+  }
+ ],
+ "schema": 1,
+ "source": {
+  "licence": "MIT",
+  "measurements": "oratory1990, Rtings",
+  "name": "AutoEq",
+  "note": "Parametric EQ curves precomputed by AutoEq. The curves are AutoEq's work under the MIT licence; the measurements are oratory1990's (26 entries) and Rtings' (Beats Studio Pro). Each device records the target its curve was flattened to, because targets are not interchangeable across measurement rigs. Regenerate with `python -m djset.headphones.fetch`.",
+  "url": "https://github.com/jaakkopasanen/AutoEq"
+ },
+ "target": "oratory1990 (Harman over-ear 2018) for 26 entries; 5128 (AutoEq's Rtings target) for Beats Studio Pro \u2014 see each device's 'target'"
+}
