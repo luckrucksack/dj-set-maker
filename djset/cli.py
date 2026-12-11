@@ -320,6 +320,20 @@ def _build_parser() -> _DjsetArgumentParser:
     )
     effects_parser.set_defaults(command_name="effects")
 
+    # Headphone correction owns its own parser too: it is a data question (which model, which
+    # curve) and a render question (what the curve does), not a pipeline stage.
+    headphones_parser = root_sub.add_parser(
+        "headphones",
+        help="Headphone correction curves: list, inspect, and print the chain (forwards to djset.headphones)",
+    )
+    headphones_parser.add_argument(
+        "headphones_args",
+        nargs=argparse.REMAINDER,
+        metavar="…",
+        help="arguments passed through to the headphones CLI",
+    )
+    headphones_parser.set_defaults(command_name="headphones")
+
     # The second pass on a bed, as a pipeline stage of its own. A bed is a render input, so the
     # stage that cleans it belongs to the committed CLI rather than to whichever driver built
     # the batch (djset.mashup.bedclean, docs/surgery.md 7).
@@ -2849,6 +2863,12 @@ def main(argv: list[str] | None = None) -> int:
         from djset.effects.__main__ import main as _effects_main
 
         return _effects_main(raw_argv[:effects_index] + raw_argv[effects_index + 1:])
+
+    headphones_index = _command_index(raw_argv)
+    if headphones_index is not None and raw_argv[headphones_index] == "headphones":
+        from djset.headphones.__main__ import main as _headphones_main
+
+        return _headphones_main(raw_argv[:headphones_index] + raw_argv[headphones_index + 1:])
 
     parser = _build_parser()
     try:

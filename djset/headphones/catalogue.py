@@ -29,9 +29,15 @@ from typing import Any
 
 DATA = Path(__file__).with_name("data") / "profiles.json"
 
-#: How far up the spectrum each transport actually carries. AAC on Apple hardware rolls off
-#: around 16 kHz; a wire is the only path that reaches 20 kHz intact. A correction above the band
-#: is a correction of something the listener cannot hear, so the engine clamps to this.
+#: How far up the spectrum a correction is worth applying. Two separate arguments, and the
+#: measurement (bench/aac_bandwidth.py) only supports the second:
+#:   - transport: Apple's AAC is flat to 20 kHz at 256 kbps and truncates between 16 and 18 kHz
+#:     at 128 kbps, so a transport cap is only right on a low-bitrate link;
+#:   - the ear: adult hearing tops out around 15-17 kHz regardless of link, so a correction at
+#:     18 kHz has no listener either way.
+#: The band below is therefore an audibility limit, not a codec limit. What actually protects the
+#: audible region is that filters centred above it are dropped rather than allowed to leak their
+#: skirts down into 10-14 kHz where he does hear.
 TRANSPORT_BANDS: dict[str, float] = {
     "bluetooth-aac": 16000.0,
     "bluetooth-sbc": 15000.0,

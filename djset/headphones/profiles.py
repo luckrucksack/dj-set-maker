@@ -14,10 +14,11 @@ a wired 20 kHz, and the render report says which assumptions were made. So a cat
 arrives tomorrow works today, and gains its Bluetooth band the moment somebody adds four lines of
 JSON. Neither path needs a code change, which was the point.
 
-**Transport, not taste.** Over Bluetooth on a Mac the link is AAC, which does not carry content
-above roughly 16 kHz. A correction that boosts 18 kHz over that link is correcting something the
-listener cannot hear while claiming to have fixed it. So the band is a property of the profile,
-defaulted from the transport and overridable, and every render reports the band it applied.
+**The ear, not the codec.** Over Bluetooth on a Mac the link is AAC, and the first version of this
+said the link truncates around 16 kHz. Measured (`bench/aac_bandwidth.py`, Apple's own encoder),
+that is true at 128 kbps and false at 256 kbps, which is flat to 20 kHz. So the band is an
+audibility limit — adult hearing tops out around 15–17 kHz — defaulted from the transport and
+overridable, and every render reports the band it applied.
 """
 
 from __future__ import annotations

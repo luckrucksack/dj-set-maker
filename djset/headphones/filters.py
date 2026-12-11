@@ -9,11 +9,14 @@ is defined by (fc, Q, gain) *and* the rate its coefficients were computed at. A 
 profile, the blind application is 2.19 dB off at 5.3 kHz and 0.50 dB off on average, which is
 audible as a slightly wrong peak in the presence region. Re-deriving is exact and costs nothing.
 
-**The usable band is a property of the transport, not of the headphone.** Over Bluetooth on a
-Mac the audio is AAC, which does not carry content above roughly 16 kHz. Correcting a 18 kHz
-peak on that link is correcting something the listener will never hear, and *claiming* to have
-done it. So a profile carries a band, and any filter centred above it is dropped — and named in
-the report, never dropped quietly.
+**The usable band is a limit of the ear, not of the codec.** This was first written the other way
+round, on the assumption that Bluetooth AAC truncates around 16 kHz. Measured with Apple's own
+encoder (`bench/aac_bandwidth.py`), 256 kbps is flat to 20 kHz and only 128 kbps truncates, between
+16 and 18 kHz — so the transport argument does not hold at the bitrate he actually runs. The
+argument that does hold is audibility: adult hearing tops out around 15–17 kHz, so a correction at
+18 kHz has no listener on any link. A profile carries a band, and any filter centred above it is
+dropped — and named in the report, never dropped quietly. Dropping rather than allowing matters
+because a filter is not a switch: a shelf at 18 kHz leaks its skirt down into 10–14 kHz.
 
 **The preamp is honoured but not trusted.** AutoEq's preamp is sized for the cumulative boost of
 its own filter set. It is applied here, and then the level is measured and re-pinned downstream

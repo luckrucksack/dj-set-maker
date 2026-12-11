@@ -170,3 +170,69 @@ def test_a_band_above_nyquist_is_clamped_and_reported() -> None:
     module = build_module("headphones", {"model": "sennheiser-hd-600", "crossfeed": 0.0, "width": 1.0})
     module.prepare(16000, 2)  # 10 kHz shelf sits above 0.45 * 16000 = 7.2 kHz
     assert any("Hz" in n and "limit" in n for n in module.notes)
+
+
+# --------------------------------------------------------------------------- the target, per device
+# 26 entries share a measurement rig and a target; one does not. That exception is safe only while
+# it is *carried* by the data rather than remembered by a human, because the failure mode is silent:
+# every field goes to "" at some refactor seam, two curves from different rigs come out looking
+# identical, and somebody compares them. These tests are the thing that stops that.
+
+def test_every_device_carries_its_own_target_and_rig() -> None:
+    from djset.headphones import catalogue
+
+    for device in catalogue.devices():
+        assert device.target, f"{device.id} has no target — its gains have no scale to belong to"
+        assert device.rig, f"{device.id} has no rig — a target alone does not say what it is on"
+
+
+def test_the_catalogue_is_not_uniform_and_is_mostly_on_one_line() -> None:
+    from djset.headphones import catalogue
+
+    dominant = catalogue.dominant_target()
+    assert dominant, "no dominant target means there is no baseline to be an exception to"
+    odd = [d for d in catalogue.devices() if d.target != dominant]
+    assert odd, "the catalogue reads as uniform; delete this test deliberately, not by accident"
+    # 26 against 1 is a labelled exception. 13 against 14 would be two incompatible sets sharing a
+    # file while pretending to be one, which is the thing this whole mechanism exists to prevent.
+    assert len(odd) < len(catalogue.devices()) / 2
+
+
+def test_beats_studio_pro_is_the_5128_exception() -> None:
+    from djset.headphones import catalogue
+
+    device = next(d for d in catalogue.devices() if d.id == "beats-studio-pro")
+    assert "5128" in device.target, device.target
+    assert "5128" in device.rig, device.rig
+    assert device.anc == "unverified", "the ANC state is unknown and must stay unsaid"
+    assert device.usable_band_hz == 16000.0
+
+
+def test_the_target_survives_every_seam_it_crosses() -> None:
+    """catalogue entry -> Profile -> HeadphoneProfile -> as_dict() -> the listing row."""
+    profile = hp.load_profile("beats-studio-pro")
+    assert profile.target == "5128 (AutoEq's Rtings target)"
+    assert profile.rig == "Bruel & Kjaer 5128 over-ear"
+
+    as_dict = profile.as_dict()
+    assert as_dict["target"] == profile.target
+    assert as_dict["rig"] == profile.rig
+
+    listed = {row["name"]: row for row in hp.list_profiles()}
+    assert listed["beats-studio-pro"]["target"] == profile.target
+    assert listed["beats-studio-pro"]["rig"] == profile.rig
+    # And the majority is still on the other target, so the listing shows both lines at once.
+    assert len({row["target"] for row in listed.values()}) == 2
+
+
+def test_a_foreign_target_says_so_out_loud() -> None:
+    chain = hp.HeadphoneChain(hp.Settings(), profile=hp.load_profile("beats-studio-pro"))
+    chain.prepare(44100, 2)
+    note = " ".join(chain.notes)
+    assert "5128" in note, note
+    assert "do not compare" in note.lower(), note
+
+    # A profile on the dominant target gets no such note: a warning that always fires is noise.
+    other = hp.HeadphoneChain(hp.Settings(), profile=hp.load_profile("sennheiser-hd-600"))
+    other.prepare(44100, 2)
+    assert "do not compare" not in " ".join(other.notes).lower()
