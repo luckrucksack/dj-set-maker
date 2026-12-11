@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>djset — pick a direction</title>
+<style>
+  :root {
+    --ink: #efe9e0;
+    --dim: #8d8579;
+    --faint: #57514a;
+    --line: #2a2723;
+    --bg: #0c0b0a;
+    --card: #14120f;
+    --accent: #d8a24a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); }
+  body {
+    font: 400 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    display: flex; flex-direction: column; min-height: 100vh;
+  }
+  header {
+    padding: 28px 32px 20px;
+    border-bottom: 1px solid var(--line);
+    display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+  }
+  h1 { font-size: 15px; font-weight: 600; letter-spacing: .14em; text-transform: uppercase; margin: 0; }
+  .sub { color: var(--dim); font-size: 13px; }
+  main { padding: 24px 32px 32px; flex: 1; display: flex; flex-direction: column; gap: 22px; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; }
+  .card {
+    text-align: left; background: var(--card); color: inherit; cursor: pointer;
+    border: 1px solid var(--line); border-radius: 10px; padding: 18px 18px 16px;
+    font: inherit; transition: border-color .15s, transform .15s, background .15s;
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .card:hover { border-color: var(--faint); transform: translateY(-1px); }
+  .card[aria-pressed="true"] { border-color: var(--accent); background: #191510; }
+  .key {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border: 1px solid var(--faint); border-radius: 5px;
+    font-size: 11px; color: var(--dim); font-variant-numeric: tabular-nums;
+  }
+  .card[aria-pressed="true"] .key { border-color: var(--accent); color: var(--accent); }
+  .name { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+  .thesis { color: var(--ink); font-size: 13.5px; font-style: italic; opacity: .85; }
+  .note { color: var(--dim); font-size: 12.5px; line-height: 1.45; }
+  .stage { flex: 1; min-height: 520px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; position: relative; background: #000; }
+  .stage iframe { width: 100%; height: 100%; border: 0; display: block; }
+  .hint { position: absolute; inset: 0; display: grid; place-items: center; color: var(--faint); font-size: 13px; letter-spacing: .06em; text-transform: uppercase; }
+  footer { padding: 0 32px 26px; color: var(--dim); font-size: 12px; display: flex; gap: 18px; flex-wrap: wrap; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<header>
+  <h1>djset</h1>
+  <span class="sub">Three directions. Same three screens in each, so they compare — the structure differs, not the skin.</span>
+</header>
+
+<main>
+  <div class="cards" id="cards">
+    <button class="card" data-dir="a" aria-pressed="false">
+      <span class="key">1</span>
+      <span class="name">A · The Crate</span>
+      <span class="thesis">The list is the interface.</span>
+      <span class="note">Genre facets down the left, a dense tracklist with inline waveforms, a build panel that stays visible while you dig. Highest information density; the closest to Serato or rekordbox in spirit.</span>
+    </button>
+    <button class="card" data-dir="b" aria-pressed="false">
+      <span class="key">2</span>
+      <span class="name">B · The Sleeve</span>
+      <span class="thesis">The verdict is the product.</span>
+      <span class="note">Serif display type, hairline rules, a lot of air. The pairing set as a book spread — lead left, bed right — and your keeper verdicts set as pull quotes, because your words are the content. Lowest density, highest ceremony.</span>
+    </button>
+    <button class="card" data-dir="c" aria-pressed="false">
+      <span class="key">3</span>
+      <span class="name">C · The Console</span>
+      <span class="thesis">An instrument panel.</span>
+      <span class="note">Fixed modules, stencilled labels, colour only where something is armed. Two decks, a channel strip between them, six flavour LEDs, a transport dock. Same layout on every screen; the closest to Traktor in spirit.</span>
+    </button>
+  </div>
+
+  <div class="stage" id="stage">
+    <div class="hint" id="hint">Pick one — press 1, 2 or 3</div>
+  </div>
+</main>
+
+<footer>
+  <span>Every figure traces to a store: 170 tracks from the catalogue, 9 keepers and 15 rejects quoted verbatim from the ledger, six flavours, one stored session. Where a value is genuinely absent the page shows a dash and says so — no invented waveforms.</span>
+  <span>These read the stores; they do not write back yet.</span>
+</footer>
+
+<script>
+  const stage = document.getElementById('stage');
+  const hint = document.getElementById('hint');
+  const cards = [...document.querySelectorAll('.card')];
+  let frame = null;
+
+  function show(dir) {
+    cards.forEach(c => c.setAttribute('aria-pressed', String(c.dataset.dir === dir)));
+    if (hint) hint.remove();
+    if (!frame) {
+      frame = document.createElement('iframe');
+      frame.setAttribute('title', 'design ' + dir);
+      stage.appendChild(frame);
+    }
+    frame.src = '/design/' + dir + '/';
+  }
+
+  cards.forEach(c => c.addEventListener('click', () => show(c.dataset.dir)));
+  addEventListener('keydown', e => {
+    const map = { '1': 'a', '2': 'b', '3': 'c' };
+    if (map[e.key]) show(map[e.key]);
+  });
+</script>
+</body>
+</html>
