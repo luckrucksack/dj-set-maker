@@ -64,6 +64,7 @@ __all__ = [
     "Resolution",
     "Unmeasured",
     "connection_from_transport",
+    "describe",
     "detect",
     "normalise_connection",
     "resolve",
@@ -202,6 +203,30 @@ class Unmeasured(Resolution):
             "nearest_not_applied": None if self.nearest is None else getattr(self.nearest, "name", None),
             "usb_profiles": list(self.usb_profiles),
         }
+
+
+def describe(resolution: "Resolution | dict[str, Any] | None") -> str:
+    """One sentence saying what the curve is a measurement *of*.
+
+    This line is printed by the CLI and by the GUI, so it lives with the types it names rather
+    than in either caller: two formatters for one fact is how a page starts claiming a
+    measurement the catalogue does not have. The words are fixed — "measured on bluetooth",
+    "ASSUMED — measured on bluetooth, not usb-c", "NOT MEASURED on usb-c" — and a caller that
+    wants different emphasis changes the styling, not the sentence.
+
+    Accepts a :class:`Resolution` or its ``as_dict()``; ``None`` means no resolution was
+    recorded, which is itself worth saying out loud.
+    """
+    if resolution is None:
+        return "an unspecified configuration (no resolution recorded)"
+    data = resolution.as_dict() if isinstance(resolution, Resolution) else dict(resolution)
+    basis = data.get("basis")
+    if basis == "measured":
+        return f"measured on {data.get('measured_in')}"
+    if basis == "assumed":
+        used = data.get("used_for") or "a stated connection"
+        return f"ASSUMED — measured on {data.get('measured_in')}, not {used}"
+    return f"NOT MEASURED on {data.get('requested') or 'this connection'}"
 
 
 # --------------------------------------------------------------------------- resolution

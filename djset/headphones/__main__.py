@@ -99,15 +99,7 @@ def _cmd_show(args) -> int:
         profile, args.connection, anc=args.anc, usb_profile=args.usb_profile
     )
     correction = hp.design_correction(profile.parametric, args.sample_rate, band_hz=profile.band_hz)
-    if resolution.basis == "measured":
-        conn_line = f"measured on {resolution.connection}"
-    elif resolution.basis == "assumed":
-        conn_line = (
-            f"ASSUMED — measured on {resolution.measured_in}, not "
-            f"{resolution.used_for or 'a stated connection'}"
-        )
-    else:
-        conn_line = f"NOT MEASURED on {resolution.requested or 'this connection'}"
+    conn_line = hp.describe(resolution)
     lines = [
         f"{profile.display}  [{profile.name}]",
         f"  connection {conn_line}",
@@ -323,16 +315,7 @@ def _fmt(v) -> str:
 
 def _conn_line(res) -> str:
     """One line saying what the correction is a measurement of. Never silently 'fine'."""
-    if not res:
-        return "an unspecified configuration (no resolution recorded)"
-    if res["basis"] == "measured":
-        return f"{res['measured_in']} (measured)"
-    if res["basis"] == "assumed":
-        return (
-            f"{res['used_for'] or 'an unspecified connection'} — ASSUMED from a measurement over "
-            f"{res['measured_in']}"
-        )
-    return f"{res['requested'] or 'this connection'} — NOT MEASURED"
+    return hp.describe(res)
 
 
 def _cmd_detect(args) -> int:
