@@ -332,3 +332,94 @@ def test_the_real_ledger_is_never_touched(base_url: str) -> None:
     before = _real_ledger_digest()
     _post(f"{base_url}/api/verdict", {"kind": "reject", "lead": "x", "bed": "y", "why": "no"})
     assert _real_ledger_digest() == before, "a test wrote to his taste ledger — the data root leaked"
+
+
+# ------------------------------------------------------------------ headphones
+
+def _pretend(monkeypatch: pytest.MonkeyPatch, connection: str | None) -> None:
+    """Stand in for CoreAudio. The resolver, the catalogue and the words are the real ones."""
+    from djset.headphones import modes
+
+    monkeypatch.setattr(
+        data,
+        "detected_output",
+        lambda ttl=30.0: modes.Detected(
+            device_name="Beats Studio Pro",
+            transport="coreaudio_device_type_test",
+            connection=connection,
+            output_source="Beats Studio Pro",
+            source="test",
+        ),
+    )
+
+
+def test_the_bundle_discloses_which_configuration_the_curve_measures(
+    base_url: str, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pretend(monkeypatch, "usb-c")
+    _post(f"{base_url}/api/headphones", {"device": "beats-studio-pro"})
+
+    status, _, body = _get(f"{base_url}/api/bundle")
+    assert status == 200
+    hp = json.loads(body)["headphones"]
+    assert hp["device"]["id"] == "beats-studio-pro"
+    assert hp["basis"] == "unmeasured"
+    assert hp["line"] == "NOT MEASURED on usb-c"
+    assert hp["correction"] is None, "the page must not be handed figures for a curve we never measured"
+
+
+def test_the_same_device_over_bluetooth_is_measured(
+    base_url: str, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pretend(monkeypatch, "bluetooth")
+    _post(f"{base_url}/api/headphones", {"device": "beats-studio-pro"})
+
+    _, _, body = _get(f"{base_url}/api/bundle")
+    hp = json.loads(body)["headphones"]
+    assert hp["basis"] == "measured"
+    assert hp["line"] == "measured on bluetooth"
+    assert hp["correction"]["applied"] > 0
+
+
+def test_the_earcup_profile_is_stored_as_his_setting_and_changes_no_claim(
+    base_url: str, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pretend(monkeypatch, "usb-c")
+    _post(f"{base_url}/api/headphones", {"device": "beats-studio-pro"})
+    status, doc = _post(f"{base_url}/api/headphones", {"usb_profile": "entertainment"})
+    assert status == 200
+    assert doc["usb_profile"] == "entertainment"
+    assert doc["usb_profile_basis"] == "your setting, not detected"
+    assert doc["basis"] == "unmeasured", "a user setting cannot upgrade an unmeasured curve"
+
+    stored = json.loads((root / "gui" / "settings.json").read_text())
+    assert stored == {"device": "beats-studio-pro", "usb_profile": "entertainment"}
+
+
+def test_an_earcup_profile_the_device_lacks_is_a_400(
+    base_url: str, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _pretend(monkeypatch, "usb-c")
+    status, doc = _post(
+        f"{base_url}/api/headphones", {"device": "sennheiser-hd-600", "usb_profile": "entertainment"}
+    )
+    assert status == 400
+    assert "no USB-C profile" in doc["error"]
+
+
+def test_an_unmeasured_curve_blocks_nothing(
+    base_url: str, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Disclosure, not a gate: a verdict lands while the curve is unmeasured."""
+    _pretend(monkeypatch, "usb-c")
+    _post(f"{base_url}/api/headphones", {"device": "beats-studio-pro"})
+    ledger = root / "taste" / "ledger.jsonl"
+    before = ledger.read_bytes()
+
+    status, doc = _post(
+        f"{base_url}/api/verdict",
+        {"kind": "keep", "lead": "Test Artist — Test Track", "bed": "tricky-hell", "why": "unmeasured ears"},
+    )
+    assert status == 200, doc
+    assert ledger.read_bytes().startswith(before)
+    assert len(ledger.read_text().splitlines()) == 2

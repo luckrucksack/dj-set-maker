@@ -15,6 +15,7 @@ narrow endpoint — never a generic "run this" hook:
     GET  /api/audio/<id>          the preview file, with Range support
     POST /api/verdict             append to the taste ledger
     POST /api/session             edit tempo / a junction in the project store
+    POST /api/headphones          which device, and which earcup EQ profile he set
     POST /api/render              render the loaded bed through a flavor
     GET  /api/render/status       job state
     GET  /api/render/file/<job>   the rendered file, with Range support
@@ -125,6 +126,14 @@ class Handler(BaseHTTPRequestHandler):
                         from_index=body.get("from_index"),
                         length_bars=body.get("length_bars"),
                         kind=body.get("kind"),
+                    )
+                )
+                return
+            if path == "/api/headphones":
+                self._json(
+                    actions.headphones(
+                        device=body.get("device") or None,
+                        usb_profile=body.get("usb_profile") or None,
                     )
                 )
                 return

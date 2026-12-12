@@ -528,12 +528,137 @@ $('#setTempoSave').onclick = async () => {
 
 /* --------------------------------------------------------------------- info */
 
+/* --------------------------------------------------------------- headphones
+
+   The curve is a measurement of a *configuration* — device x connection x ANC — not of a
+   model. The server resolves it and says which basis it landed on; this panel's only job is
+   to keep an unmeasured curve looking like what it is. "measured on bluetooth" and
+   "NOT MEASURED on usb-c" are different claims and must not be painted at the same weight,
+   so the basis drives a class and the class drives the colour. */
+
+const HP_PROFILE_WORDS = {
+  'beats-signature': 'Beats Signature',
+  entertainment: 'Entertainment',
+  conversation: 'Conversation',
+};
+
+function hpWords(id) {
+  return HP_PROFILE_WORDS[id] || id.replace(/-/g, ' ');
+}
+
+function hz(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  return n >= 1000 ? `${(n / 1000).toFixed(1)} kHz` : `${Math.round(n)} Hz`;
+}
+
+function signed(v) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  return `${n > 0 ? '+' : ''}${n.toFixed(1)}`;
+}
+
+async function postHeadphones(patch) {
+  try {
+    const res = await fetch('/api/headphones', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(patch),
+    }).then((r) => r.json());
+    if (res.error) throw new Error(res.error);
+    bundle.headphones = res;
+    renderInfo();
+    toast(patch.usb_profile
+      ? `recorded: ${hpWords(patch.usb_profile)} set on the earcup — your setting, not detected`
+      : `listening on ${res.device.display}`);
+  } catch (err) {
+    toast(`headphones — ${err.message}`, true);
+  }
+}
+
+function renderHeadphones(host, hp) {
+  if (!hp || !hp.available) return;
+  host.append(el('div', 'igroup', 'Headphones'));
+
+  const box = el('div', `hp ${hp.basis || 'none'}`);
+
+  const top = el('div', 'hp-top');
+  const sel = document.createElement('select');
+  sel.className = 'hp-select';
+  sel.id = 'hpDevice';
+  sel.title = 'which headphones the correction is for — the curve describes that device';
+  if (!hp.device) {
+    const o = document.createElement('option');
+    o.value = '';
+    o.textContent = '— choose your headphones —';
+    o.selected = true;
+    sel.append(o);
+  }
+  for (const d of hp.devices || []) {
+    const o = document.createElement('option');
+    o.value = d.id;
+    o.textContent = d.display;
+    if (hp.device && d.id === hp.device.id) o.selected = true;
+    sel.append(o);
+  }
+  sel.addEventListener('change', () => {
+    if (sel.value) postHeadphones({ device: sel.value });
+  });
+  top.append(sel);
+  box.append(top);
+  // Say what the source is *about*, or it reads as a second status line for the curve.
+  if (hp.device_source) box.append(el('div', 'hp-devsrc', `device — ${hp.device_source}`));
+
+  const line = el('div', 'hp-line', hp.line || 'no resolution recorded');
+  line.title = hp.why || '';
+  box.append(line);
+
+  // The reason is the point of the warning: an unmeasured curve is not "probably fine".
+  if (hp.basis !== 'measured' && hp.why) box.append(el('p', 'hp-why', hp.why));
+
+  if (hp.correction) {
+    const c = hp.correction;
+    box.append(
+      el(
+        'div',
+        'hp-figs',
+        `preamp ${signed(c.preamp_db)} dB · max boost ${signed(c.max_boost_db)} dB @ ${hz(c.max_boost_hz)} · ${c.applied} bands` +
+          (c.dropped ? ` · ${c.dropped} dropped` : ''),
+      ),
+    );
+  }
+
+  // Three profiles live on the earcup and the Mac cannot see which one is set. This is a
+  // record of his choice, so it is labelled as his choice and never as a reading.
+  if (hp.usb_profiles && hp.usb_profiles.length) {
+    const eq = el('div', 'hp-eq');
+    eq.append(el('div', 'hp-eqlabel', 'USB-C only · EQ profile on the earcup — your setting, the Mac cannot read it'));
+    const chips = el('div', 'hp-chips');
+    for (const p of hp.usb_profiles) {
+      const b = el('button', 'hp-chip' + (p === hp.usb_profile ? ' on' : ''), hpWords(p));
+      b.type = 'button';
+      b.title = `record that you set ${hpWords(p)} on the earcup — this is not detected`;
+      b.addEventListener('click', () => postHeadphones({ usb_profile: p }));
+      chips.append(b);
+    }
+    eq.append(chips);
+    box.append(eq);
+  }
+
+  host.append(box);
+}
+
 function renderInfo() {
   const host = $('#info');
   host.replaceChildren();
   const t = state.sel;
   host.append(el('div', 'panelhead', 'Inspector'));
-  if (!t) return;
+  if (!t) {
+    // No track selected, but the rig is still worth disclosing — this block is about what is
+    // on his head, not about what is in the crate.
+    renderHeadphones(host, bundle.headphones);
+    return;
+  }
   const head = el('div', 'ihead');
   const h = el('h3', null, t.title);
   h.title = t.title;
@@ -582,6 +707,8 @@ function renderInfo() {
   add('Length', t.album_seconds ? clock(t.album_seconds) : '—');
   add('Grade', t.grade || '—');
   host.append(full);
+
+  renderHeadphones(host, bundle.headphones);
 
   if (t.compatible && t.compatible.length) {
     host.append(el('div', 'igroup', 'Compatible keys'));

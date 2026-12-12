@@ -16,6 +16,7 @@ import re
 import sqlite3
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -625,6 +626,171 @@ def flavor_detail(name: str) -> dict[str, Any] | None:
 # ---------------------------------------------------------------------------- bundle
 
 
+# --------------------------------------------------------------- headphones
+
+#: The console's own settings — which device he is listening on, and which of the three earcup
+#: EQ profiles he has selected. Deliberately *not* the ledger and *not* the project store: this
+#: is UI state, and a user-set control must never be mistaken for something the machine read.
+_HP_LOCK = threading.Lock()
+_HP_DETECTED: dict[str, Any] = {"at": 0.0, "value": None}
+
+
+def settings_path() -> Path:
+    return DATA_ROOT / "gui" / "settings.json"
+
+
+def gui_settings() -> dict[str, Any]:
+    try:
+        doc = json.loads(settings_path().read_text())
+    except (OSError, ValueError):
+        return {}
+    return doc if isinstance(doc, dict) else {}
+
+
+def detected_output(ttl: float = 30.0) -> Any:
+    """Which transport the default output is on, asked of macOS and cached.
+
+    ``system_profiler`` costs about a second, so the answer is cached for half a minute. A
+    machine that cannot be asked caches ``None`` for the same period rather than paying the
+    probe on every page load. ``None`` is not "unknown headphone" — it is "this machine did not
+    answer", and the page says that instead of guessing.
+    """
+    now = time.monotonic()
+    with _HP_LOCK:
+        if _HP_DETECTED["at"] and now - _HP_DETECTED["at"] < ttl:
+            return _HP_DETECTED["value"]
+    value = None
+    try:
+        from ..headphones import modes as hp_modes
+
+        value = hp_modes.detect()
+    except Exception:  # a machine that cannot answer is a fact, not a crash
+        value = None
+    with _HP_LOCK:
+        _HP_DETECTED["at"] = now
+        _HP_DETECTED["value"] = value
+    return value
+
+
+def _match_device(devices: list[Any], machine_name: str) -> Any | None:
+    """The catalogue entry the machine's own device name names, or ``None``.
+
+    Only a whole-word containment test, and only when exactly one entry matches. Two matches
+    means the name is not decisive, and picking one of them would be the kind of guess this
+    whole block exists to avoid.
+    """
+    haystack = re.sub(r"[^a-z0-9 ]+", " ", str(machine_name or "").lower())
+    hits = []
+    for dev in devices:
+        for label in (dev.name, getattr(dev, "family", "") or ""):
+            needle = re.sub(r"[^a-z0-9 ]+", " ", str(label).lower()).strip()
+            if needle and len(needle) > 3 and needle in haystack:
+                hits.append(dev)
+                break
+    return hits[0] if len(hits) == 1 else None
+
+
+def headphones(device: str | None = None, usb_profile: str | None = None) -> dict[str, Any]:
+    """What the catalogue can honestly say about the headphones on the other end.
+
+    A correction curve is a measurement of a *configuration* — device x connection x ANC — not
+    of a model, and for the one device that differs per connection we have measured exactly one
+    of the three. So this block reports the basis in the same words the CLI prints (it calls
+    the same ``describe``), and the page is not allowed to render an unmeasured curve as a fact.
+
+    Nothing here gates anything. A render and a verdict go ahead whatever this says.
+    """
+    from ..headphones import catalogue as hp_catalogue
+    from ..headphones import load_profile
+    from ..headphones import modes as hp_modes
+
+    settings = gui_settings()
+    found = detected_output()
+    entries = list(hp_catalogue.devices())
+
+    wanted = device or settings.get("device")
+    chosen = None
+    device_source = ""
+    for entry in entries:
+        if wanted and entry.id == wanted:
+            chosen, device_source = entry, "your setting"
+            break
+    if chosen is None and found is not None:
+        match = _match_device(entries, getattr(found, "device_name", ""))
+        if match is not None:
+            chosen, device_source = match, "named by the machine"
+    if chosen is None:
+        # Nothing is chosen and the machine did not name a device, so there is nothing to
+        # resolve. Showing the catalogue's first entry would put a real curve next to a
+        # headphone he may not be wearing — the exact failure this panel exists to stop.
+        return {
+            "available": True,
+            "device": None,
+            "devices": [{"id": e.id, "display": e.name} for e in entries],
+            "device_source": None,
+            "detected": found.as_dict() if found is not None else None,
+            "detection": "the machine answered" if found is not None else "the machine could not be asked",
+            "basis": None,
+            "line": "no device chosen — nothing is being claimed",
+            "why": "choose the headphones you are listening on and this page will say what its "
+                   "curve is a measurement of",
+            "usb_profiles": [],
+            "usb_profile": None,
+            "correction": None,
+        }
+
+    profile = load_profile(chosen.id)
+
+    connection = getattr(found, "connection", None) if found is not None else None
+    usb_options = list(getattr(profile, "usb_profiles", ()) or ())
+    picked = usb_profile if usb_profile is not None else settings.get("usb_profile")
+    if picked and picked not in usb_options:
+        # A setting recorded for another device is not a setting for this one.
+        picked = None
+
+    resolution = hp_modes.resolve(profile, connection, usb_profile=picked if usb_options else None)
+    detail = resolution.as_dict()
+
+    correction = None
+    if resolution.basis != "unmeasured":
+        from ..headphones import design_correction
+
+        design = design_correction(profile.parametric, 48000, band_hz=profile.band_hz)
+        correction = {
+            "preamp_db": round(float(profile.parametric.preamp_db), 2),
+            "max_boost_db": round(float(design.max_boost_db), 2),
+            "max_boost_hz": round(float(design.max_boost_hz)),
+            "applied": len(design.applied),
+            "dropped": len(design.dropped),
+        }
+
+    return {
+        "available": True,
+        "device": {
+            "id": profile.name,
+            "display": profile.display,
+            "anc": profile.anc,
+            "transport": profile.transport,
+            "band_hz": profile.band_hz,
+            "rig": profile.rig,
+        },
+        "devices": [{"id": e.id, "display": e.name} for e in entries],
+        "device_source": device_source,
+        "detected": found.as_dict() if found is not None else None,
+        "detection": "the machine answered" if found is not None else "the machine could not be asked",
+        "connection": connection,
+        "basis": resolution.basis,
+        "line": hp_modes.describe(resolution),
+        "why": detail.get("why") or "",
+        "requested": detail.get("requested"),
+        "measured_in": detail.get("measured_in"),
+        "usb_profiles": usb_options,
+        "usb_profile": picked,
+        "usb_profile_basis": "your setting, not detected" if picked else None,
+        "correction": correction,
+    }
+
+
 def bundle() -> dict[str, Any]:
     lib = library()
     ses = session()
@@ -649,6 +815,7 @@ def bundle() -> dict[str, Any]:
         "taste": tas,
         "flavors": flav,
         "pairing": pairing,
+        "headphones": headphones(),
         "data_root": str(DATA_ROOT),
         "sources": {
             "catalog": str(CATALOG_DB),

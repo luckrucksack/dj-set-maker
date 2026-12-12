@@ -259,6 +259,56 @@ def _run_render(job: str, bed_id: str, lead_id: str | None, flavor: str, seconds
         done(state="failed", error=f"{type(exc).__name__}: {exc}")
 
 
+def headphones(device: str | None = None, usb_profile: str | None = None) -> dict[str, Any]:
+    """Record which device he is listening on, and which earcup EQ profile he has selected.
+
+    Both are *his* statements, so both are written to the console's own settings file and
+    neither is presented as something the machine read. The USB-C profiles are chosen with the
+    system button on the earcup and the Mac cannot see them — a control that claimed to detect
+    that would be inventing a value.
+
+    Returns the freshly resolved block, so the page renders what was actually stored rather
+    than what it hoped it stored.
+    """
+    from ..headphones import catalogue as hp_catalogue
+    from ..headphones import load_profile
+
+    values: dict[str, Any] = {}
+    if device is not None:
+        entry = next((e for e in hp_catalogue.devices() if e.id == device), None)
+        if entry is None:
+            raise ValueError(f"no such device in the catalogue: {device!r}")
+        values["device"] = entry.id
+
+    if usb_profile is not None:
+        target = values.get("device") or data.gui_settings().get("device")
+        profile = load_profile(target) if target else None
+        options = list(getattr(profile, "usb_profiles", ()) or ()) if profile else []
+        if usb_profile not in options:
+            raise ValueError(
+                f"{target or 'that device'} has no USB-C profile {usb_profile!r}"
+                f" (options: {', '.join(options) or 'none'})"
+            )
+        values["usb_profile"] = usb_profile
+
+    if values:
+        _write_settings(values)
+    return data.headphones(device=values.get("device"), usb_profile=values.get("usb_profile"))
+
+
+def _write_settings(values: dict[str, Any]) -> None:
+    """Atomic replace of the console's settings file, preserving every other key."""
+    import json
+
+    path = data.settings_path()
+    doc = data.gui_settings()
+    doc.update(values)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(doc, indent=2, sort_keys=True) + "\n")
+    tmp.replace(path)
+
+
 def render_file(token: str) -> Path | None:
     """Resolve a finished render from either a job id or its filename.
 

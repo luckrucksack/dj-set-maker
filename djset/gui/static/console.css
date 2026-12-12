@@ -18,6 +18,7 @@
   --led: #6fe3a1;
   --amber: #e9a13b;
   --red: #d96a5a;
+  --red-ink: #ef8f80;  /* the same warning, light enough to read at 11px: 7.4:1 on panel-2 */
   --mono: ui-monospace, "SF Mono", "Menlo", monospace;
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
 }
@@ -790,6 +791,78 @@ input { font: inherit; color: inherit; }
 .jkind { width: 86px; }
 .jlen:focus,
 .jkind:focus { outline: none; border-color: var(--amber); color: var(--ink); }
+
+/* headphones — a curve is a measurement of a configuration, and the panel says which one.
+   The basis drives the weight: measured is a fact, assumed is amber, unmeasured is a warning
+   that must not read like a detail. */
+
+.hp { display: grid; gap: 6px; padding: 2px 12px 10px; }
+/* A grid item's automatic minimum is its min-content width, and a <select> reports the width of
+   its longest option as min-content — so without this the whole block pushes the panel into a
+   horizontal scroll. Measured before the fix: #info scrollWidth 247 against clientWidth 232. */
+.hp > * { min-width: 0; }
+.hp-line, .hp-why, .hp-figs, .hp-eqlabel { overflow-wrap: anywhere; }
+.hp-top { display: flex; gap: 6px; align-items: center; }
+.hp-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 5px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--ink);
+  background: var(--panel-3);
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+}
+.hp-select:focus { outline: none; border-color: var(--amber); }
+.hp-devsrc { font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.06em; color: var(--ink-2); }
+
+.hp-line {
+  padding: 6px 9px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--ink);
+  background: var(--panel-2);
+  border-left: 3px solid var(--line-2);
+}
+.hp.measured .hp-line { border-left-color: var(--led); }
+.hp.assumed .hp-line { border-left-color: var(--amber); color: var(--amber); }
+.hp.unmeasured .hp-line {
+  border-left-color: var(--red);
+  color: var(--red-ink);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.hp.unmeasured .hp-line::before { content: "! "; }
+.hp.none .hp-line { border-left-color: var(--ink-3); color: var(--ink-2); border-left-style: dashed; }
+
+.hp-why { margin: 0; font-size: 10.5px; line-height: 1.5; color: var(--ink-2); }
+.hp-figs { font-family: var(--mono); font-size: 10px; line-height: 1.5; color: var(--ink-2); }
+
+.hp-eq { display: grid; gap: 5px; padding-top: 7px; border-top: 1px solid var(--line); }
+.hp-eqlabel {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--amber);
+}
+.hp-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.hp-chip {
+  padding: 5px 9px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink-2);
+  background: var(--panel-3);
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.hp-chip:hover { color: var(--ink); border-color: var(--ink-3); }
+.hp-chip.on { color: var(--amber); border-color: var(--amber); }
+.hp-chip:focus-visible { outline: 2px solid var(--amber); outline-offset: 1px; }
 
 /* inspector — groups, key wheel, history, and the write controls */
 

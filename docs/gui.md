@@ -167,7 +167,61 @@ and chips from 24px to 32px because a thumb is not a cursor.
 
 ---
 
-## 6. Running it
+## 6. The headphone correction is a measurement of a configuration
+
+`djset/headphones` used to treat a device as having one curve. It does not: a curve measures
+device x connection x ANC, and for Beats Studio Pro the catalogue holds one measured
+configuration (Bluetooth) and two that were never measured (USB-C, 3.5 mm). The CLI says so. The
+page has to say the same thing, in the same words, or the inspector becomes a surface that shows
+a fact about *his* headphones when it has a fact about *one configuration of* them.
+
+**One sentence, one function.** `djset.headphones.describe(resolution)` returns
+
+| basis | the line |
+| --- | --- |
+| measured | `measured on bluetooth` |
+| assumed | `ASSUMED — measured on bluetooth, not usb-c` |
+| unmeasured | `NOT MEASURED on usb-c` |
+
+`djset headphones show` prints it and `GET /api/bundle` carries it. Before this there were two
+formatters with different wording for the same fact (`bluetooth (measured)` in one, `measured on
+bluetooth` in the other) — exactly the drift that lets a page drift away from the CLI. The words
+are fixed; a caller that wants emphasis changes the styling, not the sentence.
+
+**The connection comes from the resolver, not from JavaScript.** The server asks macOS
+(`modes.detect()`, cached 30s) which transport the default output is on, and hands the answer to
+`modes.resolve`. There is no second mapping of CoreAudio strings in the front end, and no manual
+override in the UI: an override would be one more way to claim a measurement.
+
+**Which device.** The stored choice, else the device the machine names (only when exactly one
+catalogue entry matches), else **nothing at all** — the panel asks, with an empty picker, and
+claims nothing until he picks. Falling back to the catalogue's first entry would put a real
+HD 600 curve next to a pair of Beats.
+
+**Weight is the point.** Measured is a plain line with a green rule; assumed is amber; unmeasured
+is `--red-ink` at 600 weight behind a `!` with a red rule. Measured contrast, on the panel's own
+background: 11.9:1 / 8.07:1 / 7.47:1. An unmeasured curve must not read like a detail.
+
+**The three USB-C profiles are his setting, not a reading.** Beats Signature, Entertainment and
+Conversation are chosen with the button on the earcup; the Mac cannot see which one is set. They
+are buttons in the panel, labelled `USB-C only · EQ profile on the earcup — your setting, the Mac
+cannot read it`, stored in `~/.local/share/djset/gui/settings.json`. Setting one does **not**
+change the basis: the panel still says `NOT MEASURED on usb-c` afterwards, which is the whole
+test.
+
+**Nothing here gates anything.** No render and no verdict consults this block. The integration
+test posts a verdict while the curve is unmeasured and checks the ledger line landed.
+
+**Looking at the states you cannot plug in.** There are three bases and one machine, so the
+panel was driven against a throwaway harness that imports `djset.gui.server` with a single
+monkeypatch — `data.detected_output` returning a `Detected` for a chosen transport — and serves
+on another port. The resolver, the catalogue and the page are the real ones; only the answer to
+"which transport is the output on" is a fixture. Nothing in the product reads an override, because
+an override in the UI would be one more way to claim a measurement.
+
+---
+
+## 7. Running it
 
 ```
 djset serve --port 8777
@@ -178,6 +232,7 @@ djset serve --port 8777
 - `/api/audio/<track_id>` — the preview file, with Range support
 - `/api/peaks/<track_id>` — decoded peaks, tempo grid, duration
 - `POST /api/verdict`, `POST /api/session`, `POST /api/render` — the three writes
+- `POST /api/headphones` — which device, and which earcup EQ profile he has set
 
 The old `/design/a` and `/design/b` paths 301 to `/`, so a bookmark does not become a 404.
 
