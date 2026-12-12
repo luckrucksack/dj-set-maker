@@ -11,8 +11,10 @@
   --line: #1d2528;
   --line-2: #273235;
   --ink: #ccd6d9;
-  --ink-2: #8c9a9e;
-  --ink-3: #647377;
+  --ink-2: #9dabaf;   /* 7.9:1 on panel */
+  /* Measured, not eyeballed. #9dacb0 is 8.47:1 on --panel and 7.07:1 on the selected library
+     row, which is the lightest surface this ink ever sits on — AAA for small text at 8.5px. */
+  --ink-3: #9dacb0;
   --led: #6fe3a1;
   --amber: #e9a13b;
   --red: #d96a5a;
@@ -552,7 +554,7 @@ input { font: inherit; color: inherit; }
 .tp .pause { display: none; }
 .tp.on .tri { display: none; }
 .tp.on .pause { display: block; }
-.tp[disabled] { color: #3b4649; border-color: var(--line-2); box-shadow: none; }
+.tp[disabled] { color: #7d8d91; border-color: var(--line-2); box-shadow: none; }
 .tinfo { min-width: 0; width: 180px; }
 .tinfo b { display: block; font-size: 11px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tinfo span { display: block; font-size: 9.5px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -588,4 +590,451 @@ input { font: inherit; color: inherit; }
   .buildstrip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .bs:nth-child(n + 4) { display: none; }
   .strip-right { display: none; }
+}
+
+
+/* ====================================================== working instrument
+   Added when the mockup became an instrument: the ruler under the waveform, the library's
+   column headers, the inspector's second half, the write controls, and the render report.
+   Colour and type are the existing tokens; nothing new is introduced except a red for
+   failure, which the palette already had. */
+
+/* library column headers — same grid as .brow so the columns actually line up */
+
+.bhead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px 30px;
+  gap: 8px;
+  align-items: center;
+  padding: 0 10px 5px;
+  border-bottom: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+.bhead span:nth-child(n + 2) { text-align: right; }
+
+/* time ruler, directly under the scope */
+
+.scoperuler {
+  position: relative;
+  flex: 0 0 15px;
+  height: 15px;
+  border-bottom: 1px solid var(--line);
+  background: #0a0d0e;
+  overflow: hidden;
+}
+.rtick {
+  position: absolute;
+  top: 3px;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rtick:first-child { transform: none; }
+
+.deckbtns .hint { font-family: var(--mono); font-size: 9px; color: var(--ink-2); letter-spacing: 0.02em; }
+
+/* deck panels */
+
+.deckpanel .clear {
+  margin-left: auto;
+  width: 17px;
+  height: 17px;
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--ink-2);
+}
+.deckpanel .clear:hover { color: var(--red); border-color: var(--red); }
+.dwave.void { display: flex; align-items: center; justify-content: center; }
+.voidtag {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+}
+
+/* program detail — the real module parameters */
+
+.progdetail {
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--line);
+  max-height: 148px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.fdesc { margin: 0 0 6px; font-size: 10.5px; color: var(--ink-2); }
+.fmod {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 10px;
+  padding: 3px 0;
+  border-top: 1px solid #141a1c;
+}
+.fmod .ft {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--amber);
+}
+.fmod .fp {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
+/* build strip: six cells, then the render report across the full width */
+
+.buildstrip { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.buildbtn button {
+  height: 21px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--ink);
+}
+.buildbtn button:hover:not(:disabled) { border-color: var(--amber); color: var(--amber); }
+.buildbtn button:disabled { color: var(--ink-3); cursor: not-allowed; }
+.renderstatus {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 8px;
+  margin-top: 2px;
+  border-top: 1px solid #141a1c;
+}
+.renderstatus .out {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--led);
+  text-decoration: none;
+  border-bottom: 1px solid rgba(111, 227, 161, 0.4);
+}
+.renderstatus .out:hover { border-bottom-color: var(--led); }
+.renderstatus .figs { font-family: var(--mono); font-size: 9.5px; color: var(--ink-2); }
+.renderstatus .bad { font-family: var(--mono); font-size: 9.5px; color: var(--red); }
+.renderstatus .blocked {
+  flex-basis: 100%;
+  margin: 0;
+  font-size: 10px;
+  font-style: italic;
+  color: var(--ink-2);
+}
+
+/* set view — the tempo field and the per-junction controls */
+
+.setbar { flex-wrap: wrap; }
+.tempoedit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}
+.tempoedit input {
+  width: 66px;
+  height: 22px;
+  padding: 0 6px;
+  background: #0a0d0e;
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 11px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.tempoedit input:focus { outline: none; border-color: var(--amber); }
+.tempoedit .unit { font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.1em; color: var(--ink-3); }
+.tempoedit .act {
+  height: 22px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+.tempoedit .act:hover { border-color: var(--amber); color: var(--amber); }
+
+.strow { grid-template-columns: 30px minmax(0, 1.05fr) minmax(0, 1.4fr) 52px 40px 60px 134px; }
+.strow .j { display: flex; gap: 4px; justify-content: flex-end; }
+.jlen,
+.jkind {
+  height: 19px;
+  background: #0a0d0e;
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--ink-2);
+}
+.jlen { width: 42px; padding: 0 3px; text-align: right; }
+.jkind { width: 86px; }
+.jlen:focus,
+.jkind:focus { outline: none; border-color: var(--amber); color: var(--ink); }
+
+/* inspector — groups, key wheel, history, and the write controls */
+
+.igroup {
+  padding: 10px 12px 4px;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--amber);
+}
+.imeta.wide { border-top: 1px solid #161d1f; }
+.im b[title] { cursor: help; }
+
+.keys { display: flex; flex-wrap: wrap; gap: 4px; padding: 2px 12px 10px; }
+.keychip {
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 2px 6px;
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  color: var(--ink-2);
+}
+.keychip.same { border-color: var(--amber); color: var(--amber); }
+
+.ihist { padding: 2px 12px 10px; }
+.hrow {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: baseline;
+  padding: 3px 0;
+  border-bottom: 1px solid #161d1f;
+}
+.hk {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.hk.keep { color: var(--led); }
+.hk.reject { color: var(--red); }
+.hk.shown { color: var(--amber); }
+.hw { font-size: 10px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hq {
+  grid-column: 2 / 3;
+  font-size: 10px;
+  font-style: italic;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.hd { font-family: var(--mono); font-size: 8.5px; color: var(--ink-3); }
+
+.iacts { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.iacts button {
+  height: 26px;
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.iacts button:hover { border-color: var(--amber); color: var(--amber); }
+
+.ivote { border-top: 1px solid var(--line); padding-bottom: 8px; }
+.iwhy {
+  width: calc(100% - 24px);
+  margin: 2px 12px 6px;
+  height: 24px;
+  padding: 0 7px;
+  background: #0a0d0e;
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  font-size: 11px;
+}
+.iwhy:focus { outline: none; border-color: var(--amber); }
+.vbtns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 0 12px; }
+.vbtn {
+  height: 28px;
+  border: 1px solid var(--line-2);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.vbtn.keep:hover { border-color: var(--led); color: var(--led); }
+.vbtn.potential:hover { border-color: var(--amber); color: var(--amber); }
+.vbtn.reject:hover { border-color: var(--red); color: var(--red); }
+.pairline {
+  padding: 7px 12px 0;
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--ink-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.iverdict { padding: 10px 12px 14px; border-top: 1px solid var(--line); }
+.iverdict .q { font-size: 12px; line-height: 1.35; color: var(--ink); }
+.iverdict .w { margin-top: 4px; font-family: var(--mono); font-size: 9px; color: var(--ink-3); }
+
+/* toast — one line, bottom centre, disappears on its own */
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 104px;
+  transform: translate(-50%, 8px);
+  max-width: min(560px, calc(100vw - 32px));
+  padding: 7px 14px;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  background: #101618;
+  color: var(--ink);
+  font-size: 11.5px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.16s ease, transform 0.16s ease;
+  z-index: 20;
+}
+.toast.on { opacity: 1; transform: translate(-50%, 0); }
+.toast.bad { border-color: var(--red); color: #f0b9b0; }
+
+/* ------------------------------------------------------------ responsive */
+
+@media (max-width: 1080px) {
+  .main { grid-template-columns: 208px minmax(0, 1fr) 258px; }
+  .info { display: block; }
+  .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .buildstrip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+@media (max-width: 860px) {
+  .app { grid-template-rows: 26px minmax(0, 1fr) 84px; }
+  .main { display: block; overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  .browser { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); }
+  .center { height: 64vh; min-height: 380px; }
+  .info { border-left: 0; border-top: 1px solid var(--line); max-height: none; }
+  .mixer { grid-template-columns: 1fr 46px 1fr; }
+  .progrow { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .buildstrip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dock { grid-template-columns: 1fr; }
+  .mini, .meter { display: none; }
+  .strip-right { display: none; }
+  .strow { grid-template-columns: 24px minmax(0, 1fr) 40px 34px 56px; }
+  .strow .a, .strow .e { display: none; }
+  .strow .j { grid-column: 2 / -1; justify-content: flex-start; }
+  .toast { bottom: 92px; }
+}
+
+@media (max-width: 520px) {
+  .deckhead { grid-template-columns: 1fr; gap: 2px; }
+  .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .tempoedit { margin-left: 0; padding-left: 0; border-left: 0; }
+}
+
+.info .empty {
+  margin: 0;
+  padding: 4px 12px 10px;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  font-style: italic;
+}
+
+
+/* ------------------------------------------------------------ fixes after the visual read */
+
+/* The title was being squeezed to "Dol" because the artist line took its space. The title
+   gets the flexible column; the artist truncates instead. */
+.deckhead { grid-template-columns: auto minmax(0, 1.7fr) minmax(0, 1fr); }
+.deckhead i { overflow: hidden; text-overflow: ellipsis; }
+
+/* Column headers are navigation, not decoration — they get the brighter of the two dim inks. */
+.bhead { color: var(--ink-2); }
+
+/* Chips run off the edge on a narrow panel; let the row scroll instead of clipping silently. */
+.bchips { overflow-x: auto; scrollbar-width: none; }
+.bchips::-webkit-scrollbar { display: none; }
+
+
+/* The browser is a fixed four-row grid and the header is a fifth child, so it landed in an
+   implicit row and collapsed to 6px — the labels were in the DOM and invisible on screen.
+   Five rows, named, and the header gets its own 18px. */
+.browser { grid-template-rows: 26px 34px 28px 18px minmax(0, 1fr); }
+.bhead { padding: 0 10px 4px; }
+
+
+/* seven cells now: five measurements, the recall button, and render */
+.buildstrip { grid-template-columns: repeat(7, minmax(0, 1fr)); }
+.recallbtn button {
+  height: 21px;
+  padding: 0 10px;
+  border: 1px dashed var(--line-2);
+  border-radius: 2px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-2);
+}
+.recallbtn button:hover { border-color: var(--amber); color: var(--amber); }
+@media (max-width: 1080px) {
+  .buildstrip { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+
+
+/* the render's two verbs and its filename */
+.renderstatus { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
+.renderstatus .out.dl { color: var(--led); }
+.renderstatus .out.dl:hover { color: var(--amber); }
+.renderstatus .fname {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+  color: var(--ink-3);
+  max-width: 26ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+
+/* --------------------------------------------- the booth: 390x844 and thereabouts */
+
+/* A phone in a DJ booth is a thumb, not a cursor. Measured at 390x844: nothing overflowed
+   horizontally (documentElement.scrollWidth 390, zero elements past the right edge) and the
+   transport sat exactly on the bottom edge — but rows were 30px and chips 24px, which is a
+   miss-and-load-the-wrong-track hazard rather than a comfort complaint. */
+@media (max-width: 520px) {
+  .brow { height: 42px; }
+  .brow .t { font-size: 12px; }
+  .brow .a { font-size: 10px; }
+  .chip { min-height: 32px; padding: 0 10px; }
+  .bchips { padding: 4px 10px 6px; }
+  .tp { width: 42px; height: 42px; }
+  .vbtn { min-height: 36px; }
+  .dock { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  /* the filter row scrolls; say so instead of letting the last chip look cut off */
+  .bchips::after { content: ''; flex: none; width: 12px; }
+  .deckhead { grid-template-columns: minmax(0, 1fr) auto; }
+  .deckhead i { display: none; }
 }
