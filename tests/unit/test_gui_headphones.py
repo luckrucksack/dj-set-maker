@@ -127,6 +127,53 @@ def test_no_connection_is_assumed_not_measured(beats: Path, monkeypatch) -> None
     assert doc["line"].startswith("ASSUMED — measured on bluetooth, not")
     # Assumed is still disclosed, and the CLI applies it with the label rather than refusing.
     assert doc["correction"] is not None
+    # The live output is a separate fact from the curve's basis, and it is carried.
+    assert doc["detected"]["device"] == "MacBook Air Speakers"
+    assert doc["detected"]["connection"] is None
+
+
+def test_the_reason_does_not_say_nobody_said_anything_when_the_machine_did(
+    beats: Path, monkeypatch
+) -> None:
+    """'no connection was specified' is false here: the machine answered, and said speakers."""
+    monkeypatch.setattr(data, "detected_output", lambda ttl=30.0: _detected(None, "MacBook Air Speakers"))
+    doc = data.headphones()
+    assert "no connection was specified" not in doc["why"]
+    assert "MacBook Air Speakers" in doc["why"]
+    assert "measured over bluetooth" in doc["why"]
+
+
+def test_the_reason_says_the_machine_could_not_be_asked(root: Path, monkeypatch) -> None:
+    _write_settings(root, {"device": BEATS})
+    monkeypatch.setattr(data, "detected_output", lambda ttl=30.0: None)
+    doc = data.headphones()
+    assert doc["detection"] == "the machine could not be asked"
+    assert "could not be asked" in doc["why"]
+    assert "no connection was specified" not in doc["why"]
+
+
+def test_the_inspector_is_allowed_to_scroll() -> None:
+    """A declaration check, not a rendering check — but these two rules are the whole contract.
+
+    `overflow-y: auto` on its own does nothing when the panel is a grid child with an auto row:
+    the row grows to the content, the parent clips, and the panel renders correct content that
+    cannot be reached. Both declarations are load-bearing, so both are asserted; the real proof
+    is the measurement in docs/gui.md.
+    """
+    css = (Path(__file__).resolve().parents[2] / "djset/gui/static/console.css").read_text()
+    main = css[css.index("\n.main {"):]
+    main = main[: main.index("}")]
+    info = css[css.index("\n.info {"):]
+    info = info[: info.index("}")]
+    assert "grid-template-rows: minmax(0, 1fr)" in main, "the main row must be bounded"
+    assert "min-height: 0" in info, "the panel must be allowed to shrink below its content"
+    assert "overflow-y: auto" in info
+
+
+def test_the_cli_still_says_the_caller_did_not_say(beats: Path) -> None:
+    """The default wording is the resolver's own, for a caller that had a choice and did not use it."""
+    profile = load_profile(BEATS)
+    assert "no connection was specified" in modes.resolve(profile, None).as_dict()["why"]
 
 
 def test_nothing_chosen_claims_nothing(root: Path, monkeypatch) -> None:

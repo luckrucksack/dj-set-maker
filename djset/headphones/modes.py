@@ -269,6 +269,7 @@ def resolve(
     anc: str | None = None,
     usb_profile: str | None = None,
     accept_unmeasured: bool = False,
+    unstated_reason: str | None = None,
 ) -> Measured | Assumed | Unmeasured:
     """What do we actually have for this device on this connection?
 
@@ -281,6 +282,12 @@ def resolve(
     ``accept_unmeasured=True`` converts an :class:`Unmeasured` into an :class:`Assumed`, which is
     how a caller says "apply the nearest thing anyway, I know what I am doing". It never produces
     a :class:`Measured`, so the report still cannot claim a measurement that does not exist.
+
+    ``unstated_reason`` is for a caller that passed ``connection=None`` for a reason of its own —
+    the console asks macOS and gets "internal speakers", which is not the same situation as a
+    command line the user simply did not add ``--connection`` to. Supplying it replaces the
+    "no connection was specified" clause and drops the "name the connection" advice, because
+    that advice is only addressable when the caller has a choice.
     """
     conn = normalise_connection(connection)
     table = _table(profile)
@@ -343,15 +350,23 @@ def resolve(
             return measured(UNSTATED, note, None)
         if len(measured_conns) == 1:
             only = measured_conns[0]
+            name = getattr(profile, "name", "this device")
+            if unstated_reason:
+                reason = (
+                    f"{unstated_reason}, and {name} does not sound the same on every one: "
+                    f"this curve was measured over {only}."
+                )
+            else:
+                reason = (
+                    f"no connection was specified, and {name} does not sound the same on every "
+                    f"one: this curve was measured over {only}. Name the connection to get an "
+                    f"answer about the one you are using."
+                )
             return Assumed(
                 profile=profile,
                 measured_in=only,
                 used_for=None,
-                reason=(
-                    f"no connection was specified, and {getattr(profile, 'name', 'this device')} "
-                    f"does not sound the same on every one: this curve was measured over {only}. "
-                    f"Name the connection to get an answer about the one you are using."
-                ),
+                reason=reason,
                 requested=None,
                 usb_profile=usb_profile,
             )

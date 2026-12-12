@@ -576,6 +576,33 @@ async function postHeadphones(patch) {
   }
 }
 
+// What the machine says is live right now. This is a different fact from what the curve
+// measures: one is about the cable, the other about the sweep. Keep them on separate lines —
+// and never let the curve's basis stand in for the output, or the other way round.
+function hpOutputLine(hp) {
+  const d = hp.detected;
+  if (!d) {
+    return {
+      cls: 'unknown',
+      text: 'output now · the machine could not be asked which output is live',
+      title: 'system_profiler did not answer, so nothing is claimed about the live path',
+    };
+  }
+  const name = d.device || d.output_source || 'an unnamed device';
+  if (d.connection) {
+    return {
+      cls: 'live',
+      text: `output now · ${name} · ${d.connection}`,
+      title: d.note || `the default output is on ${d.connection}`,
+    };
+  }
+  return {
+    cls: 'speakers',
+    text: `output now · ${name} — not a headphone path, so this correction is not reaching your headphones`,
+    title: d.note || 'the default output is not a headphone path',
+  };
+}
+
 function renderHeadphones(host, hp) {
   if (!hp || !hp.available) return;
   host.append(el('div', 'igroup', 'Headphones'));
@@ -608,6 +635,11 @@ function renderHeadphones(host, hp) {
   box.append(top);
   // Say what the source is *about*, or it reads as a second status line for the curve.
   if (hp.device_source) box.append(el('div', 'hp-devsrc', `device — ${hp.device_source}`));
+
+  const out = hpOutputLine(hp);
+  const outLine = el('div', `hp-out ${out.cls}`, out.text);
+  outLine.title = out.title;
+  box.append(outLine);
 
   const line = el('div', 'hp-line', hp.line || 'no resolution recorded');
   line.title = hp.why || '';

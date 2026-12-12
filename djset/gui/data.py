@@ -748,7 +748,25 @@ def headphones(device: str | None = None, usb_profile: str | None = None) -> dic
         # A setting recorded for another device is not a setting for this one.
         picked = None
 
-    resolution = hp_modes.resolve(profile, connection, usb_profile=picked if usb_options else None)
+    # Why there is no connection is the caller's to say, and the two situations are different:
+    # the machine answered and named the internal speakers, or the machine could not be asked.
+    # Neither is "you did not tell me", which is what the resolver says by default.
+    if found is None:
+        unstated = "the machine could not be asked which output is live"
+    elif connection is None:
+        unstated = (
+            f"the machine reports {getattr(found, 'device_name', 'an unnamed device')} as the "
+            f"live output, which is not a headphone path"
+        )
+    else:
+        unstated = None
+
+    resolution = hp_modes.resolve(
+        profile,
+        connection,
+        usb_profile=picked if usb_options else None,
+        unstated_reason=unstated,
+    )
     detail = resolution.as_dict()
 
     correction = None

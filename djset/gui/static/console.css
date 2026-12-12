@@ -111,6 +111,12 @@ input { font: inherit; color: inherit; }
 .main {
   display: grid;
   grid-template-columns: 288px minmax(0, 1fr) 244px;
+  /* Without an explicit bounded row the implicit one is auto, so it grows to the tallest
+     panel's content and .main clips it — the Inspector then has no scrollbar and its last
+     lines are simply cut off. Measured: at a standard window the headphones block lost
+     everything below the basis line. minmax(0, 1fr) bounds the row; min-height: 0 on the
+     panel lets it shrink below its content so overflow-y can do its job. */
+  grid-template-rows: minmax(0, 1fr);
   min-height: 0;
   overflow: hidden;
 }
@@ -485,6 +491,8 @@ input { font: inherit; color: inherit; }
 .info {
   border-left: 1px solid var(--line);
   background: var(--panel);
+  min-height: 0;
+  min-width: 0;
   overflow-y: auto;
   scrollbar-width: thin;
   padding-bottom: 12px;
@@ -817,6 +825,19 @@ input { font: inherit; color: inherit; }
 }
 .hp-select:focus { outline: none; border-color: var(--amber); }
 .hp-devsrc { font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.06em; color: var(--ink-2); }
+
+/* The live output, which is a fact about the cable, not about the curve. Deliberately smaller
+   than the basis line and without its rule, so it cannot be read as a second verdict. */
+.hp-out {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  line-height: 1.45;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.hp-out.live { color: var(--led); }
+.hp-out.speakers { color: var(--amber); }
+.hp-out.unknown { color: var(--ink-3); font-style: italic; }
 
 .hp-line {
   padding: 6px 9px;

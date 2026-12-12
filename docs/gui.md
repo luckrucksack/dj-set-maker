@@ -161,6 +161,15 @@ the page was driven, and the numbers that decided them.
 | Deck title cut to "Dol" | title column starved by the artist column | `auto 1fr auto` gave the artist the flexible column | the title gets the flexible column, the artist truncates |
 | Micro-labels below readable contrast | `--ink-3` 4.81:1 on the selected row, disabled PLAY 2.3:1, canvas placeholder 6.81:1 | three separate inks, none chosen against the surface it sat on | 7.07:1 / 5.4:1 / 8.47:1 — AAA for text this small, measured with the WCAG formula, not eyeballed |
 
+**The inspector scrolls, and that is not cosmetic.** `.info` had `overflow-y: auto` but no
+bounded height, so its grid row grew to the content's height and `.main`'s `overflow: hidden`
+clipped it: the headphones block rendered, correct, and unreadable below the basis line — no
+scrollbar, no way to reach the reason. Fixed with `grid-template-rows: minmax(0, 1fr)` on `.main`
+and `min-height: 0` on the panel, which is what lets a grid child shrink below its content.
+Measured after the fix: `#info` clientHeight 664 against scrollHeight 1444, `canScroll` true, and
+all three earcup buttons inside the panel once scrolled to. At 1440x600: 482 against 1444, block
+fully visible. At 390x844 the page scrolls instead, which is correct for a phone.
+
 Phone, 390x844: `documentElement.scrollWidth` 390 with no element past the right edge, and the
 transport bar sitting exactly on the bottom edge (top 760, height 84). Rows went from 30px to 42px
 and chips from 24px to 32px because a thumb is not a cursor.
@@ -201,6 +210,32 @@ HD 600 curve next to a pair of Beats.
 **Weight is the point.** Measured is a plain line with a green rule; assumed is amber; unmeasured
 is `--red-ink` at 600 weight behind a `!` with a red rule. Measured contrast, on the panel's own
 background: 11.9:1 / 8.07:1 / 7.47:1. An unmeasured curve must not read like a detail.
+
+**The live output is its own line.** `detected` says what macOS reports as the default output
+right now, which is a fact about the cable rather than about the curve. It gets its own line
+above the basis, and it is not folded into the reason:
+
+| what the machine says | the line |
+| --- | --- |
+| a headphone path | `output now · Beats Studio Pro · bluetooth` (green) |
+| internal speakers / a virtual device | `output now · MacBook Air Speakers — not a headphone path, so this correction is not reaching your headphones` (amber) |
+| did not answer | `output now · the machine could not be asked which output is live` (italic, muted) |
+
+Contrast measured on the panel background: 13.18 / 9.63 / 8.96. The line is deliberately
+smaller than the basis and carries no left rule, so it cannot be read as a second verdict.
+
+This also fixed a sentence that had become false: `modes.resolve(profile, None)` says *"no
+connection was specified"*, which is right for a command line that omitted `--connection` and
+wrong for a console that asked macOS and got speakers. `resolve(..., unstated_reason=...)` lets
+the caller supply the true clause — the GUI passes "the machine reports MacBook Air Speakers as
+the live output, which is not a headphone path" — and drops the "name the connection" advice,
+which is not addressable from a page. The default is unchanged, so `djset headphones show` still
+says what it always said.
+
+There is no fuzzy match between the CoreAudio device name and the catalogue id. Naming
+differences would make it cry wolf, and a warning that fires on `Beats Studio Pro` vs
+`Beats Studio Pro (Chris)` is worse than no warning. The page shows both facts and lets him see
+the mismatch.
 
 **The three USB-C profiles are his setting, not a reading.** Beats Signature, Entertainment and
 Conversation are chosen with the button on the earcup; the Mac cannot see which one is set. They
