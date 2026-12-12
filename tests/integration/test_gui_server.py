@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from djset.gui import data, server
+from djset.gui import actions, data, server
 from djset.store import db
 
 REAL_LEDGER = Path.home() / ".local" / "share" / "djset" / "taste" / "ledger.jsonl"
@@ -297,6 +297,31 @@ def test_render_runs_the_real_pipeline_and_reports_measured_numbers(
     assert final["lufs_out"] is not None and final["true_peak_out"] is not None
     assert final["true_peak_out"] <= -0.9, "every render is pinned to -1.0 dBTP"
 
+    served, headers, body = _get(f"{base_url}{final['url']}")
+    assert served == 200
+    assert headers["Content-Type"] == "audio/wav"
+    assert len(body) == final["bytes"]
+
+
+def test_a_render_link_outlives_the_process_that_made_it(base_url: str, root: Path) -> None:
+    status, job = _post(
+        f"{base_url}/api/render", {"bed_id": "deadbeef", "flavor": "identity", "lead_id": None}
+    )
+    assert status == 202
+    final = None
+    deadline = time.time() + 180
+    while time.time() < deadline:
+        _, _, raw = _get(f"{base_url}/api/render/status?job={job['job']}")
+        doc = json.loads(raw)
+        if doc["state"] != "running":
+            final = doc
+            break
+        time.sleep(0.4)
+    assert final and final["state"] == "done", final
+    assert final["url"].endswith(".wav"), "the link must name the file, not a job that dies with the server"
+
+    # A restart loses the in-memory job registry but not the WAV. The link has to still work.
+    actions._renders.clear()
     served, headers, body = _get(f"{base_url}{final['url']}")
     assert served == 200
     assert headers["Content-Type"] == "audio/wav"

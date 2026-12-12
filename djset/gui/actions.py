@@ -242,7 +242,8 @@ def _run_render(job: str, bed_id: str, lead_id: str | None, flavor: str, seconds
         done(
             state="done",
             out=str(out),
-            url=f"/api/render/file/{job}",
+            # by filename, not by job id, so the link still works after a restart
+            url=f"/api/render/file/{out.name}",
             bytes=out.stat().st_size,
             seconds=round(float(report.duration_s), 2),
             lufs_out=round(float(master.lufs_out), 2) if master.lufs_out is not None else None,
@@ -258,10 +259,24 @@ def _run_render(job: str, bed_id: str, lead_id: str | None, flavor: str, seconds
         done(state="failed", error=f"{type(exc).__name__}: {exc}")
 
 
-def render_file(job: str) -> Path | None:
+def render_file(token: str) -> Path | None:
+    """Resolve a finished render from either a job id or its filename.
+
+    The job registry lives in memory, so a link built from a job id dies with the process — the
+    WAV is still on disk and the page still points at it, which is a dead download button the
+    morning after a render. Accepting the filename as well makes the link outlive the server.
+
+    Only a bare filename inside the renders directory is ever resolved: no separators, no parent
+    traversal, `.wav` only. A token that fails any of those is not an error message, it is a 404.
+    """
     with _render_lock:
-        record = _renders.get(job)
-    if not record or record.get("state") != "done" or not record.get("out"):
+        record = _renders.get(token)
+    if record and record.get("state") == "done" and record.get("out"):
+        path = Path(record["out"])
+        if path.is_file():
+            return path
+    name = Path(token).name
+    if name != token or not name.endswith(".wav"):
         return None
-    path = Path(record["out"])
-    return path if path.is_file() else None
+    candidate = data.DATA_ROOT / "gui" / "renders" / name
+    return candidate if candidate.is_file() else None

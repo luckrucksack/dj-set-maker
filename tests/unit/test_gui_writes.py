@@ -176,6 +176,13 @@ def test_no_key_means_no_guesses() -> None:
     assert data.compatible("unknown") == []
 
 
+def test_a_render_token_cannot_walk_out_of_the_renders_directory(root: Path) -> None:
+    assert actions.render_file("../ledger.jsonl") is None
+    assert actions.render_file("sub/dir.wav") is None
+    assert actions.render_file("/etc/passwd") is None
+    assert actions.render_file("no-such-render.wav") is None
+
+
 def test_display_name_splits_a_written_label() -> None:
     got = data.display_name("Herb Alpert — Whipped Cream")
     assert got["artist"] == "Herb Alpert"
