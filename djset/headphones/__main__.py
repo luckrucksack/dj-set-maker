@@ -6,6 +6,7 @@ The commands answer four questions a person actually has:
 ``show``        what does that curve consist of
 ``curve``       what does it do to the spectrum, in dB, at the frequencies I name
 ``render``      apply it to a file and report what it measured
+``detect``      which signal path is this machine playing out of right now
 
 ``render`` is the one that matters. It writes the corrected file, prints the measured report, and
 with ``--ab`` also writes the untouched control arm beside it — a file *copy*, not a re-encode, so
@@ -44,6 +45,10 @@ def _envelope(command: str, data, warnings=None, errors=None, json_mode=False, l
     else:
         for line in lines or []:
             print(line)
+        # A refusal with no message is worse than no refusal: it reads as a crash. Every error
+        # this module raises is a sentence the person needs to read.
+        for err in errors or []:
+            print(f"! {err.get('code', 'error')}: {err.get('message', err)}")
     return 0 if not errors else 1
 
 
@@ -53,14 +58,24 @@ def _cmd_list(args) -> int:
         f"{len(rows)} headphone profile(s) — target {hp.target()}",
         f"curves: {hp.source()['name']} / {hp.source()['measurements']} ({hp.source()['licence']})",
         "",
-        f"  {'model':<34} {'id':<30} {'band':>7}  {'anc':<10} transport",
+        f"  {'model':<30} {'id':<26} {'band':>6}  {'anc':<11} {'measured on':<14} other paths",
     ]
     for r in sorted(rows, key=lambda r: str(r["name"])):
+        conns = r.get("connections") or {}
+        measured = [c for c, v in conns.items() if v.get("measured")]
+        others = [c for c, v in conns.items() if not v.get("measured")]
         lines.append(
-            f"  {str(r['display'])[:34]:<34} {str(r['name'])[:30]:<30} "
-            f"{float(r['band_hz']) / 1000:6.1f}k  {str(r['anc'])[:10]:<10} {r['transport']}"
+            f"  {str(r['display'])[:30]:<30} {str(r['name'])[:26]:<26} "
+            f"{float(r['band_hz']) / 1000:6.1f}k  {str(r['anc'])[:11]:<11} "
+            f"{(', '.join(measured) or '-'):<14} {(', '.join(others) or '-')}"
         )
-    lines += ["", "band = the highest frequency the correction is allowed to reach on that link."]
+    lines += [
+        "",
+        "band      = the highest frequency the correction is allowed to reach on that link.",
+        "measured  = the signal path(s) the shipped curve is a measurement of.",
+        "other     = paths the device has that this catalogue has NO measurement of, so nothing",
+        "            is offered for them. `show MODEL --connection PATH` says why, per path.",
+    ]
     return _envelope(
         "list",
         {"target": hp.target(), "source": hp.source(), "devices": rows},
@@ -80,9 +95,22 @@ def _cmd_show(args) -> int:
     profile, errors = _resolve(args.model, args)
     if errors:
         return _envelope("show", None, errors=errors, json_mode=args.json)
+    resolution = hp.resolve(
+        profile, args.connection, anc=args.anc, usb_profile=args.usb_profile
+    )
     correction = hp.design_correction(profile.parametric, args.sample_rate, band_hz=profile.band_hz)
+    if resolution.basis == "measured":
+        conn_line = f"measured on {resolution.connection}"
+    elif resolution.basis == "assumed":
+        conn_line = (
+            f"ASSUMED — measured on {resolution.measured_in}, not "
+            f"{resolution.used_for or 'a stated connection'}"
+        )
+    else:
+        conn_line = f"NOT MEASURED on {resolution.requested or 'this connection'}"
     lines = [
         f"{profile.display}  [{profile.name}]",
+        f"  connection {conn_line}",
         f"  transport {profile.transport}   band {profile.band_hz / 1000:.1f} kHz "
         f"({profile.band_source})",
         f"  anc       {profile.anc}",
@@ -97,10 +125,15 @@ def _cmd_show(args) -> int:
         lines.append(f"    {f.kind:<3} {f.fc:8.1f} Hz  {f.gain_db:+6.2f} dB  Q {f.q:.2f}")
     for f, why in correction.dropped:
         lines.append(f"    {f.kind:<3} {f.fc:8.1f} Hz  dropped — {why}")
+    if resolution.basis != "measured":
+        lines += ["", f"  ! {resolution.as_dict()['why']}"]
+    if resolution.basis == "unmeasured" and resolution.usb_profiles:
+        lines.append(f"  ! selectable profiles on this path: {', '.join(resolution.usb_profiles)}")
     return _envelope(
         "show",
         {
             "profile": profile.as_dict(),
+            "connection_resolution": resolution.as_dict(),
             "correction": correction.as_dict(),
         },
         json_mode=args.json,
@@ -171,6 +204,11 @@ def _cmd_fetch(args) -> int:
 
 
 def _settings(args) -> hp.Settings:
+    connection = args.connection
+    if connection in (None, "auto"):
+        # The render is the one command where a wrong guess writes a wrong file, so ask the OS.
+        found = hp.detect()
+        connection = found.connection if found is not None else None
     return hp.Settings(
         profile=args.profile,
         correction=not args.no_correction,
@@ -184,6 +222,10 @@ def _settings(args) -> hp.Settings:
         ceiling_db=args.ceiling,
         limiter=not args.no_limiter,
         bypass=args.bypass,
+        connection=connection,
+        usb_profile=args.usb_profile,
+        anc=args.anc,
+        accept_unmeasured=args.accept_unmeasured,
     )
 
 
@@ -239,6 +281,7 @@ def _cmd_render(args) -> int:
         f"{prof['display']}  [{prof['name']}]  →  {dst.name}",
         f"  transport {prof['transport']}, band {prof['band_applied_hz'] / 1000:.1f} kHz, "
         f"anc {prof['anc']}",
+        f"  correction for {_conn_line(prof.get('connection_resolution'))}",
         "",
         f"  loudness   {_fmt(lv['lufs_in'])} → {_fmt(lv['lufs_out'])} LUFS",
         f"  true peak  {lv['true_peak_in']:+.2f} → {lv['true_peak_out']:+.2f} dBTP "
@@ -278,6 +321,67 @@ def _fmt(v) -> str:
     return "  n/a" if v is None else f"{v:+.2f}"
 
 
+def _conn_line(res) -> str:
+    """One line saying what the correction is a measurement of. Never silently 'fine'."""
+    if not res:
+        return "an unspecified configuration (no resolution recorded)"
+    if res["basis"] == "measured":
+        return f"{res['measured_in']} (measured)"
+    if res["basis"] == "assumed":
+        return (
+            f"{res['used_for'] or 'an unspecified connection'} — ASSUMED from a measurement over "
+            f"{res['measured_in']}"
+        )
+    return f"{res['requested'] or 'this connection'} — NOT MEASURED"
+
+
+def _cmd_detect(args) -> int:
+    found = hp.detect()
+    if found is None:
+        return _envelope(
+            "detect", None,
+            errors=[{"code": "detect_unavailable", "message":
+                     "this machine cannot be asked which transport the output is on; pass "
+                     "--connection bluetooth|usb-c|analog-3.5mm to the render command instead"}],
+            json_mode=args.json,
+        )
+    lines = [
+        f"default output  {found.device_name}",
+        f"  transport     {found.transport}",
+        f"  connection    {found.connection or 'not a headphone path'}",
+    ]
+    if found.note:
+        lines.append(f"  ! {found.note}")
+    lines += [
+        "",
+        "This is what the OS reports. It cannot see which of the earcup's USB profiles is",
+        "selected — Apple's own instructions are to press the system button and read the",
+        "fuel-gauge lights. Pass that to a render with --usb-profile.",
+    ]
+    return _envelope("detect", found.as_dict(), json_mode=args.json, lines=lines)
+
+
+def _add_connection_args(p, *, detect_default: bool) -> None:
+    """The connection flags, identical on every command that resolves a curve.
+
+    ``--connection auto`` asks the OS; ``--connection`` omitted on ``render`` also asks the OS,
+    because the render is the one command where being wrong produces a wrong file. Omitting it on
+    ``show`` does not: there the answer is printed, not applied.
+    """
+    p.add_argument(
+        "--connection", default=("auto" if detect_default else None), metavar="PATH",
+        help="bluetooth | usb-c | analog-3.5mm | auto (ask the OS). "
+             "Omitted means 'not stated', which the resolver treats as an assumption.",
+    )
+    p.add_argument("--usb-profile", default=None, metavar="NAME",
+                   help="the earcup's USB DSP profile (beats-signature|entertainment|conversation); "
+                        "the host cannot read it, so it has to be said")
+    p.add_argument("--anc", default=None, metavar="STATE",
+                   help="your noise-cancelling state (on|off|transparency|unstated)")
+    p.add_argument("--accept-unmeasured", action="store_true",
+                   help="apply the nearest curve where none exists for this path, and say so")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="djset headphones", description=__doc__.splitlines()[0])
     ap.add_argument("--json", action="store_true")
@@ -289,7 +393,11 @@ def main(argv: list[str] | None = None) -> int:
     p_show = sub.add_parser("show", help="one model's bands, preamp, band and what survives")
     p_show.add_argument("model", metavar="MODEL")
     p_show.add_argument("--sample-rate", type=int, default=44100)
+    _add_connection_args(p_show, detect_default=False)
     p_show.set_defaults(fn=_cmd_show)
+
+    p_det = sub.add_parser("detect", help="which signal path the default output is on, per the OS")
+    p_det.set_defaults(fn=_cmd_detect)
 
     p_curve = sub.add_parser("curve", help="the response in dB at chosen frequencies")
     p_curve.add_argument("model", metavar="MODEL")
@@ -328,6 +436,7 @@ def main(argv: list[str] | None = None) -> int:
     p_render.add_argument("--fmt", default="wav24", help="wav24 (default), wav32f, m4a …")
     p_render.add_argument("--sample-rate", type=int, default=None)
     p_render.add_argument("--report", default=None, metavar="JSON", help="write the report here")
+    _add_connection_args(p_render, detect_default=True)
     p_render.set_defaults(fn=_cmd_render)
 
     args = ap.parse_args(argv)

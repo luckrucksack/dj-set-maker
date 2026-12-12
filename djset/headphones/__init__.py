@@ -65,6 +65,18 @@ from .crossfeed import PRESETS as CROSSFEED_PRESETS
 from .crossfeed import Crossfeed, CrossfeedPreset, preset_names
 from .externalize import BRIR, ExternalizeError, Externalizer, load_brir
 from .filters import Correction, FIRCorrection, cascade_db, design_correction, octave_grid
+from .modes import (
+    CONNECTIONS,
+    UNSTATED,
+    Assumed,
+    Detected,
+    Measured,
+    Resolution,
+    Unmeasured,
+    detect,
+    normalise_connection,
+    resolve,
+)
 from .profiles import (
     DEFAULT_PROFILE,
     CatalogueEntry,
@@ -84,12 +96,16 @@ from .profiles import (
 from .report import HeadphoneReport, LevelReport, StageReport, audio_digest, levels
 
 __all__ = [
+    "CONNECTIONS",
+    "UNSTATED",
+    "Assumed",
     "AutoEqError",
     "BRIR",
     "CROSSFEED_PRESETS",
     "CatalogueEntry",
     "Correction",
     "Crossfeed",
+    "Detected",
     "CrossfeedPreset",
     "DEFAULT_PROFILE",
     "DEFAULT_TRANSPORT",
@@ -104,17 +120,21 @@ __all__ = [
     "HeadphoneResult",
     "KIND_MAP",
     "LevelReport",
+    "Measured",
     "ParametricSet",
     "Profile",
     "ProfileError",
+    "Resolution",
     "Settings",
     "StageReport",
     "TRANSPORT_BANDS",
+    "Unmeasured",
     "audio_digest",
     "cascade_db",
     "catalogue_entries",
     "default_profile_name",
     "design_correction",
+    "detect",
     "devices",
     "discover",
     "fetch_profile",
@@ -123,6 +143,8 @@ __all__ = [
     "levels",
     "list_profiles",
     "load_brir",
+    "normalise_connection",
+    "resolve",
     "load_profile",
     "octave_grid",
     "parse_graphic_eq",

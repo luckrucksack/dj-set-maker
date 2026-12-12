@@ -485,6 +485,15 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--band", type=float, default=None, help="override the profile's usable band")
     ap.add_argument("--crossfeed", default="bs2b")
     ap.add_argument("--bypass", action="store_true")
+    # The same connection question the correction path asks, because this path applies a
+    # correction too: a Bluetooth curve is not a measurement of the USB-C path, and a manual band
+    # on top of a wrong curve is a wrong curve with taste applied.
+    ap.add_argument("--connection", default="auto", metavar="PATH",
+                    help="bluetooth | usb-c | analog-3.5mm | auto (ask the OS)")
+    ap.add_argument("--usb-profile", default=None, metavar="NAME",
+                    help="the earcup's USB DSP profile; the host cannot read it")
+    ap.add_argument("--anc", default=None, metavar="STATE")
+    ap.add_argument("--accept-unmeasured", action="store_true")
     ap.add_argument("--fmt", default="wav24")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--report", default=None, metavar="JSON")
@@ -497,8 +506,16 @@ def main(argv: list[str] | None = None) -> int:
     from djset.headphones import load_profile
 
     profile = load_profile(args.profile)
+    connection = args.connection
+    if connection in (None, "auto"):
+        from djset.headphones import detect
+
+        found = detect()
+        connection = found.connection if found is not None else None
     settings = Settings(
-        profile=profile.name, crossfeed=args.crossfeed, bypass=args.bypass, band_hz=args.band
+        profile=profile.name, crossfeed=args.crossfeed, bypass=args.bypass, band_hz=args.band,
+        connection=connection, usb_profile=args.usb_profile, anc=args.anc,
+        accept_unmeasured=args.accept_unmeasured,
     )
     try:
         report = render_manual_file(

@@ -64,6 +64,12 @@
      "q": 5.7
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "open, wired",
    "id": "sennheiser-hd-600",
    "name": "Sennheiser HD 600",
@@ -138,6 +144,12 @@
      "q": 5.75
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "open, wired",
    "id": "sennheiser-hd-650",
    "name": "Sennheiser HD 650",
@@ -212,6 +224,12 @@
      "q": 5.75
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "open, wired",
    "id": "sennheiser-hd-6xx",
    "name": "Sennheiser HD 6XX",
@@ -286,6 +304,12 @@
      "q": 6.0
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "open, wired",
    "id": "sennheiser-hd-560s",
    "name": "Sennheiser HD 560S",
@@ -360,6 +384,12 @@
      "q": 5.83
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "closed, wired",
    "id": "beyerdynamic-dt-770-pro",
    "name": "Beyerdynamic DT 770 Pro",
@@ -434,6 +464,12 @@
      "q": 3.53
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "open, wired",
    "id": "beyerdynamic-dt-990-pro",
    "name": "Beyerdynamic DT 990 Pro",
@@ -508,6 +544,12 @@
      "q": 1.75
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "open, wired",
    "id": "beyerdynamic-dt-1990-analytic",
    "name": "Beyerdynamic DT 1990 (analytic)",
@@ -582,6 +624,12 @@
      "q": 3.41
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "closed, wired",
    "id": "audio-technica-ath-m50x",
    "name": "Audio-Technica ATH-M50x",
@@ -656,6 +704,12 @@
      "q": 4.67
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "closed, wired",
    "id": "akg-k371",
    "name": "AKG K371",
@@ -730,6 +784,12 @@
      "q": 6.0
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "closed, wired",
    "id": "sony-mdr-7506",
    "name": "Sony MDR-7506",
@@ -804,6 +864,12 @@
      "q": 3.55
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "closed, bluetooth, ANC",
    "id": "sony-wh-1000xm4",
    "name": "Sony WH-1000XM4",
@@ -878,6 +944,12 @@
      "q": 2.13
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "closed, bluetooth, ANC",
    "id": "sony-wh-1000xm5",
    "name": "Sony WH-1000XM5",
@@ -952,6 +1024,12 @@
      "q": 1.97
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "closed, bluetooth, ANC",
    "id": "bose-quietcomfort-45",
    "name": "Bose QuietComfort 45",
@@ -1026,6 +1104,12 @@
      "q": 6.0
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "closed, wired, ANC",
    "id": "bose-quietcomfort-25",
    "name": "Bose QuietComfort 25",
@@ -1100,6 +1184,12 @@
      "q": 6.0
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "closed, bluetooth, ANC",
    "id": "apple-airpods-max",
    "name": "Apple AirPods Max",
@@ -1174,6 +1264,12 @@
      "q": 6.0
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "closed, wired",
    "id": "beats-pro",
    "name": "Beats Pro",
@@ -1248,6 +1344,12 @@
      "q": 2.45
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "closed, bluetooth, ANC",
    "id": "beats-solo-pro",
    "name": "Beats Solo Pro",
@@ -1322,6 +1424,12 @@
      "q": 4.35
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "closed, bluetooth, ANC",
    "id": "beats-studio3-wireless",
    "name": "Beats Studio3 Wireless",
@@ -1396,6 +1504,12 @@
      "q": 6.0
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "open, wired",
    "id": "focal-clear",
    "name": "Focal Clear",
@@ -1470,6 +1584,12 @@
      "q": 6.0
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "closed, wired",
    "id": "focal-elegia",
    "name": "Focal Elegia",
@@ -1544,6 +1664,12 @@
      "q": 1.56
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "open, wired",
    "id": "hifiman-sundara-post-2020",
    "name": "HIFIMAN Sundara (post-2020)",
@@ -1618,6 +1744,12 @@
      "q": 6.0
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "open, wired",
    "id": "hifiman-arya",
    "name": "HIFIMAN Arya",
@@ -1692,6 +1824,12 @@
      "q": 6.0
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "open, wired",
    "id": "philips-shp9500",
    "name": "Philips SHP9500",
@@ -1766,6 +1904,12 @@
      "q": 2.57
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "open, wired",
    "id": "grado-sr60x",
    "name": "Grado SR60x",
@@ -1840,6 +1984,12 @@
      "q": 1.87
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "open, wired",
    "id": "grado-sr325x",
    "name": "Grado SR325x",
@@ -1914,6 +2064,12 @@
      "q": 2.02
     }
    ],
+   "connections": {
+    "unstated": {
+     "basis": "the publisher does not record which signal path this sweep was taken over",
+     "measured": true
+    }
+   },
    "family": "open, wired",
    "id": "moondrop-para",
    "name": "Moondrop Para",
@@ -1988,6 +2144,21 @@
      "q": 3.38
     }
    ],
+   "connections": {
+    "analog-3.5mm": {
+     "measured": false,
+     "reason": "Not measured. The 3.5 mm cable is a third path: Apple states that on it the headphones 'don't require any battery power', which is consistent with a purely passive analogue connection rather than the powered DAC path - but no published sweep of this path exists either way. Applying the Bluetooth curve here would be a fabricated correction."
+    },
+    "bluetooth": {
+     "anc": "unstated",
+     "basis": "Rtings' Bruel & Kjaer 5128 sweep, fed over Bluetooth. Rtings' stated method for wireless headphones: 'For Bluetooth headphones, we use the Bluetooth Duo module from Audio Precision to feed the wireless signal.' The sweep does not record whether noise cancelling was on, so the ANC state is unstated rather than assumed.",
+     "measured": true
+    },
+    "usb-c": {
+     "measured": false,
+     "reason": "Not measured, and not derivable from the Bluetooth curve. Over USB-C the headphones run their own DAC and apply one of three selectable DSP profiles - Beats Signature, Entertainment or Conversation - chosen with the system button on the right earcup (Apple Support: 'When using USB audio with Beats Studio Pro, you can select between three distinct built-in sound profiles'). The response is a different curve from the Bluetooth one, and a different one again for each of the three. It is also a non-ANC curve: SoundGuys report that 'you can't use ANC or transparency mode while listening over USB unless there's no audio playing' (unverified against Apple, who do not state it). Applying the Bluetooth curve here would be a fabricated correction."
+    }
+   },
    "family": "closed, bluetooth, ANC",
    "id": "beats-studio-pro",
    "name": "Beats Studio Pro",
@@ -1996,7 +2167,12 @@
    "source": "Rtings/Bruel & Kjaer 5128 over-ear/Beats Studio Pro",
    "target": "5128 (AutoEq's Rtings target)",
    "transport": "bluetooth-aac",
-   "usable_band_hz": 10000.0
+   "usable_band_hz": 10000.0,
+   "usb_profiles": [
+    "beats-signature",
+    "entertainment",
+    "conversation"
+   ]
   }
  ],
  "schema": 1,

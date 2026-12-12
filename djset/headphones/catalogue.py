@@ -22,7 +22,7 @@ engine. A catalogue entry is not yet a correction — it is the data a correctio
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -92,6 +92,14 @@ class Profile:
     anc: str = "unstated"
     rig: str = ""
     target: str = ""
+    #: Which signal paths this entry has something to say about, and what it says. A key whose
+    #: ``measured`` is true is a path the curve is a measurement of; a key whose ``measured`` is
+    #: false is a path with no measurement and a ``reason`` attached. ``{"unstated": {...}}`` means
+    #: the publisher does not record which path the sweep went over. See :mod:`.modes`.
+    connections: dict[str, dict] = field(default_factory=dict)
+    #: The selectable DSP profiles a device offers on a path, where the vendor documents them.
+    #: Empty for everything that does not have any.
+    usb_profiles: tuple[str, ...] = ()
 
     def as_bands(self) -> list[dict[str, Any]]:
         """The band list the effects EQ module eats, unchanged."""
@@ -117,6 +125,11 @@ class Profile:
             "anc": self.anc,
             "rig": self.rig,
             "target": self.target,
+            "connections": {
+                str(k): {**v, "measured": bool(v.get("measured"))}
+                for k, v in self.connections.items()
+            },
+            "usb_profiles": list(self.usb_profiles),
         }
 
 
@@ -191,6 +204,13 @@ def devices() -> list[Profile]:
             # different target put those gains on a different scale, so the target travels with
             # the curve and nothing may average or rank across that line.
             target=str(d.get("target", "")),
+            # Every entry carries the connection dimension, even when the answer is "unstated":
+            # an absent key would read as "no difference between paths", which is a claim nobody
+            # has made. See modes.resolve() for what each shape means.
+            connections={
+                str(k): dict(v or {}) for k, v in (d.get("connections") or {}).items()
+            },
+            usb_profiles=tuple(str(x) for x in (d.get("usb_profiles") or ())),
         )
         for d in _data()["devices"]
     ]

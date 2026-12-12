@@ -37,6 +37,7 @@ from djset.mix.dsp import limit, true_peak_db
 from .crossfeed import PRESETS, Crossfeed
 from .externalize import ExternalizeError, Externalizer, load_brir
 from .filters import Correction, FIRCorrection, cascade_db, design_correction, fir_correction
+from .modes import Assumed, Unmeasured, resolve
 from .profiles import HeadphoneProfile, ProfileError, load_profile
 from .report import HeadphoneReport, LevelReport, StageReport, audio_digest, clipped_samples, levels
 
@@ -80,6 +81,19 @@ class Settings:
     max_gr_db: float = 3.0
     #: Return the input untouched. The A/B's control arm.
     bypass: bool = False
+    #: Which signal path the listener is on: ``bluetooth``, ``usb-c``, ``analog-3.5mm``, or
+    #: ``None`` for "not stated". This is not decoration — see :mod:`.modes`. A curve measured over
+    #: Bluetooth is not a measurement of the USB-C path, and the resolver refuses to pretend it is.
+    connection: str | None = None
+    #: The DSP profile selected on the earcup, where the device has them. The host cannot read
+    #: this; it is a question for the person wearing the headphones.
+    usb_profile: str | None = None
+    #: The listener's noise-cancelling state, when they know it. A curve of a different ANC state
+    #: is a stand-in, not a measurement.
+    anc: str | None = None
+    #: Apply the nearest curve for a connection nobody has measured, and say so in the report.
+    #: Off by default: the honest default for "I have no measurement of this" is to stop.
+    accept_unmeasured: bool = False
 
     def __post_init__(self) -> None:
         if self.mode not in ("biquad", "fir"):
@@ -122,6 +136,9 @@ class HeadphoneChain:
         self.crossfeed: Crossfeed | None = None
         self.externalizer: Externalizer | None = None
         self.notes: list[str] = []
+        #: What the resolver concluded about this device on this connection. ``Measured``,
+        #: ``Assumed`` or ``Unmeasured`` — see :mod:`.modes`.
+        self.resolution = None
         self._zi: np.ndarray | None = None
         self._prepared = False
 
@@ -158,6 +175,36 @@ class HeadphoneChain:
                 f"with noise cancelling on or off, and the two are different filters. Applying it "
                 f"anyway — but this is the one assumption in this render worth checking."
             )
+        # Which configuration are we correcting for? Resolved before a filter is built, because an
+        # unmeasured connection has no curve to build and the answer has to come from the data
+        # rather than from a comment asking people to be careful.
+        resolution = resolve(
+            prof,
+            self.settings.connection,
+            anc=self.settings.anc,
+            usb_profile=self.settings.usb_profile,
+            accept_unmeasured=self.settings.accept_unmeasured,
+        )
+        self.resolution = resolution
+        if isinstance(resolution, Unmeasured):
+            if self.settings.correction:
+                raise ProfileError(
+                    f"no measured correction for {prof.display} over "
+                    f"{self.settings.connection or 'this configuration'}. {resolution.reason} "
+                    f"Pass accept_unmeasured (CLI: --accept-unmeasured) to apply the nearest curve "
+                    f"anyway — the report will then say that is what it did, and it will not claim "
+                    f"a measurement."
+                )
+            self.notes.append(
+                f"no correction applied and none available: {resolution.reason}"
+            )
+        elif isinstance(resolution, Assumed):
+            self.notes.append(
+                f"this correction is an assumption, not a measurement of your configuration: "
+                f"measured over {resolution.measured_in}, applied for "
+                f"{resolution.used_for or 'an unspecified connection'}. {resolution.reason}"
+            )
+
         band = float(self.settings.band_hz if self.settings.band_hz is not None else prof.band_hz)
         if self.settings.band_hz is not None and self.settings.band_hz > prof.band_hz:
             self.notes.append(
@@ -464,7 +511,8 @@ def render(
 
     report = HeadphoneReport(
         profile={**profile.as_dict(), "band_applied_hz": round(
-            float(settings.band_hz if settings.band_hz is not None else profile.band_hz), 1)},
+            float(settings.band_hz if settings.band_hz is not None else profile.band_hz), 1),
+            "connection_resolution": chain.resolution.as_dict() if chain.resolution else None},
         correction=chain.correction_report(),
         crossfeed=chain.crossfeed_report(),
         externalize=chain.externalize_report(),

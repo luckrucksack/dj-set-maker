@@ -173,7 +173,93 @@ noise cancelling was engaged, and the two states are different filters, so no ou
 curve ANC-off. And its 10 kHz band is AutoEq's fit limit, not a codec limit (§5): above it the
 optimizer averages rather than fits, because the response up there depends on your own ear.
 
-## 7. What was rejected, and why
+A third thing it does not claim is the subject of §7: this is a **Bluetooth** measurement. Plugged
+in by USB-C the same headphones run their own DAC and one of three selectable DSP profiles, and on
+the 3.5 mm cable they are a third path again. Neither of those has been measured, and the catalogue
+says so per path instead of quietly reusing the Bluetooth curve.
+
+## 7. Connection modes — the same headphone is not the same filter on three wires
+
+Everything above assumes one curve per device. For the Beats that assumption is wrong, and it was
+wrong in the quiet direction: the catalogue had a Bluetooth curve and no way to say so.
+
+**What the sources say.** Apple Support, *Listen to lossless audio on Beats Studio Pro*: "Beats
+Studio Pro have a built-in digital-to-analog converter (DAC), so you can listen to lossless audio
+when your headphones are connected to a device with a USB-C cable or 3.5 mm audio cable." Apple
+Support, *Switch between EQ-optimized sound profiles*: "**When using USB audio with Beats Studio
+Pro**, you can select between three distinct built-in sound profiles to better match your source
+audio … you can use the system button on the right earcup to switch between three EQ-optimized sound
+profiles: **Beats Signature, Entertainment, and Conversation**." SoundGuys, independently: "Though
+the Bluetooth and wired analog connections don't offer many special features, users who take
+advantage of the USB-C cable and listen to audio decoded within the headphones can try three
+additional EQ presets by tapping the system button to cycle through them."
+
+So over USB-C the headphones run their own DAC and **one of three DSP profiles**, selected on the
+earcup and downstream of anything a player sends. That is a different curve from the Bluetooth one,
+and a different curve again for each of the three. The 3.5 mm cable is a third path.
+
+**Only one of the three is measured, and the catalogue says which.** `beats-studio-pro` carries
+exactly one measured curve — the Rtings B&K 5128 sweep, which is a Bluetooth measurement. Its
+`usb-c` and `analog-3.5mm` entries exist, are marked unmeasured, and carry the reason. They are not
+copies of the Bluetooth curve with a caveat attached, because a caveat on a wrong curve is still a
+wrong curve. No measurement of either path exists publicly, and inventing one would be the failure
+this module is built to prevent.
+
+**SoundGuys adds a detail that makes the USB-C case worse, not better.** "You can't change between
+these presets unless your computer is playing back audio already … you can't use ANC or transparency
+mode while listening over USB unless there's no audio playing." So during USB-C playback ANC is not
+engaged, which means the USB-C response is a *non-ANC* response as well as a DSP-profiled one.
+Apple states none of this; the ANC half is a review observation and is marked **unverified** here.
+It matters because ANC changes the response, so it is one more axis on which the Bluetooth curve is
+not the USB-C curve. The same passage independently confirms the part that decides the design: "you
+aren't given a clear indication of which EQ preset you're using without looking at the external
+LEDs" — the host cannot read the selection, and no amount of software will make it.
+
+**Other things Apple states.** USB-C charges while you listen. The 3.5 mm cable needs **no battery
+power at all** — consistent with a passive analogue path rather than the powered DAC path. And
+"Beats Studio Pro automatically turn off when you disconnect the USB-C cable."
+
+### How the code models it
+
+Every catalogue entry now carries a `connections` table: a key whose `measured` is true is a path
+the curve *is* a measurement of; a key whose `measured` is false is a path with **no** measurement
+and a `reason`. Entries that do not record which path the sweep went over say `unstated` rather than
+staying silent — an absent key would read as "no difference between paths", which is a claim nobody
+has made.
+
+`djset.headphones.resolve(profile, connection, anc=…, usb_profile=…)` returns one of three types,
+and the type is the guarantee:
+
+| result | meaning | carries a curve? |
+|---|---|---|
+| `Measured` | a measurement of the configuration you named | yes |
+| `Assumed` | a measurement of a *different* configuration, used as a stand-in; `measured_in` and `used_for` say which | yes, labelled |
+| `Unmeasured` | no curve for this configuration; the nearest curve is carried as `nearest` | **no — it has no `.profile` attribute** |
+
+That last row is the point. A comment saying "do not apply this over USB" is a wish; an attribute
+that does not exist is a gate, and code that reaches for the bands of an unmeasured configuration
+fails on the line that does it. `accept_unmeasured=True` turns `Unmeasured` into `Assumed` — it never
+produces a `Measured`, so a report cannot claim a measurement that does not exist.
+
+The engine enforces it: rendering a correction over `usb-c` raises with the reason rather than
+writing a file, and `--accept-unmeasured` is the explicit way to say "apply the nearest curve anyway",
+after which the render report prints `ASSUMED from a measurement over bluetooth` and a warning
+saying it is not a measurement of your configuration. Crossfeed and externalisation are unaffected —
+with the correction switched off there is nothing to be unmeasured about.
+
+**Where the boundary is.** `djset.headphones.detect()` reads
+`kAudioDevicePropertyTransportType` through `system_profiler` (the same CoreAudio property, exposed
+as `coreaudio_device_transport`) and maps it onto `bluetooth` / `usb-c` / `analog-3.5mm` — the last
+being `builtin` with an output source of "Headphones", while `builtin` speakers map to *nothing*,
+because the internal speakers are not a headphone path. `djset headphones render` defaults to
+`--connection auto`, so it asks the machine rather than assuming. It returns `None` when it cannot
+ask, and the resolver then treats the connection as unstated.
+
+What detection **cannot** do is see the earcup's USB profile. That one is a user-set toggle, and the
+app has to ask rather than guess: `--usb-profile beats-signature|entertainment|conversation`.
+`djset headphones detect` prints what the OS reports so the answer can be checked against reality.
+
+## 8. What was rejected, and why
 
 - **Vendoring OPRA** — bespoke licence; and its presets mix targets from many measurers, which is
   the one thing that would make our set incomparable with itself.

@@ -31,7 +31,7 @@ import os
 import re
 import urllib.parse
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .autoeq import (
@@ -96,6 +96,9 @@ class HeadphoneProfile:
     band_source: str = "default"
     from_catalogue: bool = False
     target: str = ""
+    #: Which paths this profile's curve is, or is not, a measurement of. See :mod:`.modes`.
+    connections: dict[str, dict] = field(default_factory=dict)
+    usb_profiles: tuple[str, ...] = ()
 
     def as_dict(self) -> dict:
         return {
@@ -110,6 +113,8 @@ class HeadphoneProfile:
             "fir": None if self.fir_path is None else self.fir_path.name,
             "rig": self.rig,
             "target": self.target,
+            "connections": {str(k): dict(v) for k, v in self.connections.items()},
+            "usb_profiles": list(self.usb_profiles),
             "licence": self.licence,
             "directory": None if self.directory is None else str(self.directory),
             "catalogue": self.from_catalogue,
@@ -177,6 +182,8 @@ def _from_catalogue(entry: CatalogueProfile, *, extra: list[str | Path] | None =
         target=entry.target,
         band_source="catalogue (AutoEq 10 kHz fit limit)",
         from_catalogue=True,
+        connections=entry.connections,
+        usb_profiles=entry.usb_profiles,
     )
 
 
@@ -195,6 +202,8 @@ def list_profiles(extra: list[str | Path] | None = None) -> list[dict]:
                 "bands": len(entry.bands),
                 "target": entry.target,
                 "rig": entry.rig,
+                "connections": {str(k): dict(v) for k, v in entry.connections.items()},
+                "usb_profiles": list(entry.usb_profiles),
                 "source": "catalogue",
             }
         )
@@ -216,6 +225,8 @@ def list_profiles(extra: list[str | Path] | None = None) -> list[dict]:
                 "bands": len(profile.parametric.filters),
                 "target": profile.target,
                 "rig": profile.rig,
+                "connections": {str(k): dict(v) for k, v in profile.connections.items()},
+                "usb_profiles": list(profile.usb_profiles),
                 "source": "directory",
             }
         )
@@ -291,6 +302,14 @@ def _profile_from_dir(directory: Path, *, name: str | None = None) -> HeadphoneP
         target=str(manifest.get("target", manifest.get("measurement", {}).get("target", ""))),
         band_source=band_source,
         from_catalogue=False,
+        # A directory profile declares its own connections in the sidecar. None declared means the
+        # same as a catalogue entry that says nothing: no claim about the path.
+        connections={
+            str(k): dict(v or {})
+            for k, v in (manifest.get("connections") or {}).items()
+        }
+        or {"unstated": {"measured": True, "basis": "the profile does not record a connection"}},
+        usb_profiles=tuple(str(x) for x in (manifest.get("usb_profiles") or ())),
     )
 
 
