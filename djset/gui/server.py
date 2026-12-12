@@ -1,10 +1,23 @@
 """`djset serve`: the local web front end, on the standard library only.
 
-Why ``http.server`` and not FastAPI: the repository's venv has no web framework,
-and adding one to ``pyproject.toml`` would put a dependency in the tree and churn
-``uv.lock`` for what is a static page plus six read-only JSON endpoints. The
-stdlib server is threaded, serves ``Range`` requests (Safari insists on them for
-``<audio>``), and keeps the whole front end installable with ``git pull``.
+Why ``http.server`` and not FastAPI: the repository's venv has no web framework, and adding one
+to ``pyproject.toml`` would put a dependency in the tree and churn ``uv.lock`` for what is a
+static page plus a handful of JSON endpoints. The stdlib server is threaded, serves ``Range``
+requests (Safari insists on them for ``<audio>``), and keeps the whole front end installable
+with ``git pull``.
+
+The server is the only place the browser can reach the machine, so every write is a named,
+narrow endpoint — never a generic "run this" hook:
+
+    GET  /api/bundle              everything the page renders
+    GET  /api/peaks/<id>          waveform envelope, bar grid, duration
+    GET  /api/flavor/<name>       one flavor with every module parameter
+    GET  /api/audio/<id>          the preview file, with Range support
+    POST /api/verdict             append to the taste ledger
+    POST /api/session             edit tempo / a junction in the project store
+    POST /api/render              render the loaded bed through a flavor
+    GET  /api/render/status       job state
+    GET  /api/render/file/<job>   the rendered file, with Range support
 """
 
 from __future__ import annotations
@@ -21,16 +34,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
-from . import data
+from . import actions, data
 
 STATIC = Path(__file__).resolve().parent / "static"
 DEFAULT_PORT = 8777
-DESIGNS = {
-    "a": "The Crate",
-    "b": "The Sleeve",
-    "c": "The Console",
-}
 _CHUNK = 64 * 1024
+_MAX_BODY = 64 * 1024
 
 
 def _tailscale_ip() -> str | None:
@@ -49,13 +58,13 @@ def _tailscale_ip() -> str | None:
 
 
 class Handler(BaseHTTPRequestHandler):
-    server_version = "djset-gui/0.1"
+    server_version = "djset-gui/1.0"
     protocol_version = "HTTP/1.1"
 
     # -- plumbing ---------------------------------------------------------
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - stdlib signature
-        if self.path.startswith(("/design", "/static", "/media", "/api/peaks")):
+        if self.path.startswith(("/api/peaks", "/api/audio", "/static", "/console", "/crate")):
             return  # static noise; keep the terminal readable
         sys.stderr.write(f"  {self.command} {self.path}\n")
 
@@ -77,8 +86,69 @@ class Handler(BaseHTTPRequestHandler):
     def _error(self, status: int, message: str) -> None:
         self._json({"error": message, "status": int(status)}, status)
 
+    def _body(self) -> dict[str, Any]:
+        length = int(self.headers.get("Content-Length") or 0)
+        if length <= 0:
+            return {}
+        if length > _MAX_BODY:
+            raise ValueError(f"request body of {length} bytes is over the {_MAX_BODY} byte limit")
+        raw = self.rfile.read(length)
+        doc = json.loads(raw.decode("utf-8"))
+        if not isinstance(doc, dict):
+            raise ValueError("expected a JSON object")
+        return doc
+
     def do_HEAD(self) -> None:  # noqa: N802 - stdlib name
         self.do_GET()
+
+    def do_POST(self) -> None:  # noqa: N802 - stdlib name
+        path = urllib.parse.urlsplit(self.path).path
+        try:
+            body = self._body()
+            if path == "/api/verdict":
+                self._json(
+                    actions.verdict(
+                        kind=str(body.get("kind") or ""),
+                        lead=str(body.get("lead") or ""),
+                        bed=str(body.get("bed") or ""),
+                        why=str(body.get("why") or ""),
+                        meta=body.get("meta") if isinstance(body.get("meta"), dict) else None,
+                    )
+                )
+                return
+            if path == "/api/session":
+                self._json(
+                    actions.session_edit(
+                        project_id=str(body.get("project_id") or ""),
+                        op=str(body.get("op") or ""),
+                        master_tempo=body.get("master_tempo"),
+                        from_index=body.get("from_index"),
+                        length_bars=body.get("length_bars"),
+                        kind=body.get("kind"),
+                    )
+                )
+                return
+            if path == "/api/render":
+                self._json(
+                    actions.render(
+                        bed_id=str(body.get("bed_id") or ""),
+                        flavor=str(body.get("flavor") or "identity"),
+                        lead_id=body.get("lead_id") or None,
+                        seconds=body.get("seconds"),
+                    ),
+                    status=202,
+                )
+                return
+            self._error(404, f"no POST route {path}")
+        except (KeyError, ValueError, FileNotFoundError) as exc:
+            self._error(400, str(exc))
+        except BrokenPipeError:
+            pass
+        except Exception as exc:  # fail loudly, in the terminal and to the page
+            import traceback
+
+            traceback.print_exc(file=sys.stderr)
+            self._error(500, f"{type(exc).__name__}: {exc}")
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib name
         parsed = urllib.parse.urlsplit(self.path)
@@ -86,6 +156,17 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if path == "/api/bundle":
                 self._json(data.bundle())
+                return
+            if path == "/api/render/status":
+                job = urllib.parse.parse_qs(parsed.query).get("job", [None])[0]
+                self._json(actions.render_status(job))
+                return
+            if path.startswith("/api/render/file/"):
+                target = actions.render_file(path.rsplit("/", 1)[-1])
+                if target is None:
+                    self._error(404, "no finished render under that job")
+                else:
+                    self._stream(target, "audio/wav")
                 return
             if path.startswith("/api/peaks/"):
                 track_id = path.rsplit("/", 1)[-1]
@@ -95,8 +176,16 @@ class Handler(BaseHTTPRequestHandler):
                 else:
                     self._json(doc)
                 return
-            if path.startswith("/media/"):
-                self._media(path.rsplit("/", 1)[-1])
+            if path.startswith("/api/flavor/"):
+                name = urllib.parse.unquote(path.rsplit("/", 1)[-1])
+                doc = data.flavor_detail(name)
+                if doc is None:
+                    self._error(404, f"no flavor named {name}")
+                else:
+                    self._json(doc)
+                return
+            if path.startswith(("/api/audio/", "/media/")):
+                self._audio(path.rsplit("/", 1)[-1])
                 return
             if path in ("/", "/index.html"):
                 self._file(STATIC / "index.html")
@@ -104,37 +193,22 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/favicon.ico", "/apple-touch-icon.png"):
                 self._send(204, b"", "image/png")
                 return
-            if path.startswith("/design/"):
-                self._design(path)
+            if path.startswith("/design/"):  # the fork is retired; the winner is the root
+                self.send_response(HTTPStatus.MOVED_PERMANENTLY)
+                self.send_header("Location", "/")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
                 return
             self._file(STATIC / path.lstrip("/"))
         except BrokenPipeError:
             pass
-        except Exception as exc:  # a mockup must fail loudly, not silently
+        except Exception as exc:
             import traceback
 
             traceback.print_exc(file=sys.stderr)
             self._error(500, f"{type(exc).__name__}: {exc}")
 
     # -- file serving -----------------------------------------------------
-
-    def _design(self, path: str) -> None:
-        parts = [p for p in path.split("/") if p]
-        if len(parts) == 2 and not path.endswith("/"):  # /design/a -> /design/a/
-            self.send_response(HTTPStatus.MOVED_PERMANENTLY)
-            self.send_header("Location", f"/design/{parts[1]}/")
-            self.send_header("Content-Length", "0")
-            self.end_headers()
-            return
-        rel = "/".join(parts[1:])
-        target = (STATIC / "design" / rel).resolve()
-        root = (STATIC / "design").resolve()
-        if not str(target).startswith(str(root)):
-            self._error(403, "outside the design root")
-            return
-        if target.is_dir():
-            target = target / "index.html"
-        self._file(target)
 
     def _file(self, target: Path) -> None:
         target = target.resolve()
@@ -144,16 +218,18 @@ class Handler(BaseHTTPRequestHandler):
         ctype = mimetypes.guess_type(target.name)[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
             ctype += "; charset=utf-8"
-        body = target.read_bytes()
-        self._send(200, body, ctype)
+        self._send(200, target.read_bytes(), ctype)
 
-    def _media(self, track_id: str) -> None:
+    def _audio(self, track_id: str) -> None:
         path = data.track_path(track_id)
         if path is None or not path.is_file():
             self._error(404, f"no audio for {track_id}")
             return
+        self._stream(path, "audio/mp4")
+
+    def _stream(self, path: Path, ctype: str) -> None:
+        """Serve a file with ``Range`` support. One implementation, used by audio and renders."""
         size = path.stat().st_size
-        ctype = "audio/mp4"
         rng = self.headers.get("Range")
         start, end = 0, size - 1
         partial = False
@@ -205,14 +281,13 @@ def serve(host: str = "127.0.0.1", port: int = DEFAULT_PORT, *, open_browser: bo
     httpd = ThreadingHTTPServer((host, port), Handler)
     httpd.daemon_threads = True
     lan = host in ("0.0.0.0", "::")
+    shown = "127.0.0.1" if lan else host
     print()
-    print("  djset — local web front end")
+    print("  djset — the console")
     print(f"  serving  {STATIC}")
     print(f"  data     {data.DATA_ROOT}")
     print()
-    print(f"  fork     http://{'127.0.0.1' if lan else host}:{port}/")
-    for key, name in DESIGNS.items():
-        print(f"  {key}        http://{'127.0.0.1' if lan else host}:{port}/design/{key}/   {name}")
+    print(f"  open     http://{shown}:{port}/")
     if lan:
         ip = _tailscale_ip() or _local_ip()
         if ip:

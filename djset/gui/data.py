@@ -8,6 +8,7 @@ judges by feel, so the feel has to be built on his own records.
 
 from __future__ import annotations
 
+import array
 import json
 import math
 import os
@@ -106,6 +107,11 @@ def display_name(slug: str | None) -> dict[str, str]:
     hit = _SLUGS.get(slug)
     if hit:
         return {"artist": hit[0], "title": hit[1], "slug": slug}
+    # A label the console wrote is "Artist — Title". Splitting it back is reading, not
+    # inventing: the em dash is the separator this code put there in the first place.
+    if " — " in slug:
+        artist, _, title = slug.partition(" — ")
+        return {"artist": artist.strip(), "title": title.strip(), "slug": slug}
     return {"artist": "", "title": slug, "slug": slug}
 
 
@@ -159,11 +165,18 @@ def library() -> dict[str, Any]:
             ORDER BY f.path COLLATE NOCASE
             """
         ).fetchall()
+        # `curation` is created by `djset curate`, not by the catalogue schema. A library that
+        # has been scanned but never curated is a normal state, not an error: the crate shows
+        # its measurements with the curation columns as dashes.
         cur = {}
-        for r in conn.execute(
-            """SELECT artist, track, articulation, pulse, dyn_range, width, tempo,
-                      stereo, era, function, role_grade FROM curation"""
-        ):
+        try:
+            rows_cur = conn.execute(
+                """SELECT artist, track, articulation, pulse, dyn_range, width, tempo,
+                          stereo, era, function, role_grade FROM curation"""
+            ).fetchall()
+        except sqlite3.OperationalError:
+            rows_cur = []
+        for r in rows_cur:
             cur[(_norm(str(r["artist"])), _norm(str(r["track"])))] = r
     finally:
         conn.close()
@@ -192,6 +205,7 @@ def library() -> dict[str, Any]:
                 "bpm_conf": round(_num(row["bpm_confidence"]) or 0, 3) or None,
                 "key": row["key_name"] or "",
                 "camelot": row["camelot"] or "",
+                "key_conf": round(_num(row["key_confidence"]) or 0, 3) or None,
                 "lufs": round(_num(row["lufs"]) or 0, 1) or None,
                 "peak": round(_num(row["true_peak_dbtp"]) or 0, 1) or None,
                 "lra": round(_num(row["lra"]) or 0, 1) or None,
@@ -402,13 +416,68 @@ def session() -> dict[str, Any]:
 # ----------------------------------------------------------------------------- peaks
 
 
+def _bpm_for(track_id: str) -> float | None:
+    """The catalogue's tempo for a track id, or None. Used to place the bar grid."""
+    if not CATALOG_DB.exists():
+        return None
+    conn = _ro(CATALOG_DB)
+    try:
+        for row in conn.execute(
+            "SELECT f.path, a.bpm FROM file f LEFT JOIN analysis a ON a.file_id = f.file_id"
+        ):
+            m = _HASH_RE.search(Path(row["path"]).stem)
+            if m and m.group(1) == track_id:
+                return _num(row["bpm"])
+    finally:
+        conn.close()
+    return None
+
+
+def _grid_phase(samples: array.array, sr: int, bar_s: float) -> tuple[float, float]:
+    """Where the bars actually start, measured from the audio's own onsets.
+
+    A tempo alone gives a grid, not a downbeat: drawing bar lines from t=0 would be a
+    decoration that is wrong for any track that does not begin on a bar. This takes the
+    onset envelope in 10 ms hops and picks the phase that puts the most transient energy
+    on a bar line, then reports how much better that phase is than a random one.
+    """
+    hop = max(1, sr // 100)
+    env: list[float] = []
+    prev = 0.0
+    for start in range(0, len(samples) - hop + 1, hop):
+        chunk = samples[start : start + hop]
+        acc = 0
+        for v in chunk:
+            acc += v * v
+        e = math.sqrt(acc / len(chunk))
+        env.append(max(0.0, e - prev))
+        prev = e
+    if not env:
+        return 0.0, 0.0
+    bar_hops = max(1, int(round(bar_s * 100)))
+    best_phase, best_score = 0, -1.0
+    scores: list[float] = []
+    for phase in range(bar_hops):
+        score = 0.0
+        for i in range(phase, len(env), bar_hops):
+            score += env[i]
+        scores.append(score)
+        if score > best_score:
+            best_phase, best_score = phase, score
+    mean = sum(scores) / len(scores) if scores else 0.0
+    # How far the winning phase sits above the average phase: 1.0 means "no better than
+    # a guess", so the page can say the grid is weak instead of implying it is exact.
+    strength = (best_score / mean) if mean > 0 else 0.0
+    return round(best_phase / 100.0, 2), round(strength, 2)
+
+
 def peaks(track_id: str, buckets: int = 480) -> dict[str, Any] | None:
     """Real waveform envelope, decoded with the system ffmpeg and cached on disk.
 
     Nothing is synthesised: if the audio cannot be decoded the answer is ``None``
     and the page draws no waveform rather than a decorative one.
     """
-    cached = PEAK_CACHE / f"{track_id}.json"
+    cached = PEAK_CACHE / f"{track_id}-v2.json"
     if cached.exists():
         try:
             with open(cached, encoding="utf-8") as fh:
@@ -437,8 +506,6 @@ def peaks(track_id: str, buckets: int = 480) -> dict[str, Any] | None:
             ).stdout
         except (OSError, subprocess.SubprocessError):
             return None
-        import array
-
         samples = array.array("h")
         samples.frombytes(raw)
         if not samples:
@@ -452,10 +519,22 @@ def peaks(track_id: str, buckets: int = 480) -> dict[str, Any] | None:
                 acc += v * v
             out.append(round(math.sqrt(acc / len(chunk)) / 32768.0, 4))
         top = max(out) or 1.0
+        bpm = _bpm_for(track_id)
+        grid = None
+        if bpm:
+            bar_s = 4.0 * 60.0 / bpm
+            phase, strength = _grid_phase(samples, 8000, bar_s)
+            grid = {
+                "bpm": round(bpm, 2),
+                "bar_s": round(bar_s, 4),
+                "phase_s": phase,
+                "strength": strength,
+            }
         doc = {
             "id": track_id,
             "duration": round(len(samples) / 8000.0, 2),
             "peaks": [round(v / top, 3) for v in out],
+            "grid": grid,
             "source": str(path),
         }
         try:
@@ -465,6 +544,82 @@ def peaks(track_id: str, buckets: int = 480) -> dict[str, Any] | None:
         except OSError:
             pass
         return doc
+
+
+# ------------------------------------------------------------------ derived, not stored
+
+
+def compatible(camelot: str) -> list[dict[str, str]]:
+    """The Camelot neighbours of a key, computed from the wheel rather than looked up.
+
+    Same number is the same key; one step either way is the classic safe mix; the other
+    letter at the same number is the relative major or minor. Anything else is a guess and
+    is not listed.
+    """
+    if not camelot or len(camelot) < 2 or not camelot[:-1].isdigit():
+        return []
+    num = int(camelot[:-1])
+    letter = camelot[-1]
+    other = "B" if letter == "A" else "A"
+    out = [{"key": camelot, "why": "same"}]
+    for step in (-1, 1):
+        n = ((num - 1 + step) % 12) + 1
+        out.append({"key": f"{n}{letter}", "why": "adjacent"})
+    out.append({"key": f"{num}{other}", "why": "relative"})
+    return out
+
+
+def _track_key(artist: str, title: str) -> str:
+    return _norm(f"{artist} {title}")
+
+
+def _history_for(entries: list[dict[str, Any]], artist: str, title: str) -> list[dict[str, Any]]:
+    """Every ledger event that names this track, either side, newest first."""
+    want = _track_key(artist, title)
+    out: list[dict[str, Any]] = []
+    for e in entries:
+        if not e["lead"]["slug"] and not e["bed"]["slug"]:
+            continue
+        sides = []
+        for side in ("lead", "bed"):
+            name = e[side]
+            if name["slug"] and _track_key(name["artist"], name["title"]) == want:
+                sides.append(side)
+        if sides:
+            other = "bed" if sides[0] == "lead" else "lead"
+            out.append(
+                {
+                    "at": e["at"],
+                    "kind": e["kind"],
+                    "side": sides[0],
+                    "with": e[other]["title"] or e[other]["slug"],
+                    "why": e["why"],
+                }
+            )
+    out.sort(key=lambda r: r["at"], reverse=True)
+    return out
+
+
+def flavor_detail(name: str) -> dict[str, Any] | None:
+    """One flavor with every module and its parameters, as the JSON file states them."""
+    for path in sorted(FLAVORS_DIR.glob("*.json")):
+        try:
+            with open(path, encoding="utf-8") as fh:
+                doc = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if (doc.get("name") or path.stem) != name:
+            continue
+        return {
+            "name": doc.get("name") or path.stem,
+            "description": doc.get("description") or "",
+            "file": str(path),
+            "modules": [
+                {"type": m.get("type"), "params": {k: v for k, v in m.items() if k != "type"}}
+                for m in (doc.get("modules") or [])
+            ],
+        }
+    return None
 
 
 # ---------------------------------------------------------------------------- bundle
@@ -483,6 +638,10 @@ def bundle() -> dict[str, Any]:
             break
     if pairing is None and tas["keepers"]:
         pairing = tas["keepers"][-1]
+
+    for track in lib["tracks"]:
+        track["compatible"] = compatible(track["camelot"])
+        track["history"] = _history_for(tas["entries"], track["artist"], track["title"])
 
     return {
         "library": lib,
