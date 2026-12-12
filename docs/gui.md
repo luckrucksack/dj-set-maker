@@ -131,18 +131,39 @@ audio is gone — the page shows `—` or says the source is gone. Both are deli
 
 ---
 
-## 5. What was decided, and what is still open
+## 5. What was decided
 
-**Decided:** local web app; stdlib server; no build chain; port 8777; three directions as static
-pages under one server; real data or an honest dash, never a stand-in.
+**C is the app.** The Console is the only direction built for *driving* rather than browsing, and
+the objects it is built around — decks, a channel strip, flavour buttons, a transport — are the
+objects the pipeline actually has.
 
-**Open, and it is Chris's:** which direction to build out. The recommendation is to pick the
-structure and then let the other two inform the details — the spread from B is worth keeping
-wherever the pairing lives, and C's fixed module grid is worth keeping for anything that gets
-driven in a dark room.
+The other two were not wasted and are not kept. **A's facet rail is a panel inside C** (the library
+browser). **B's pull-quote treatment of his verdicts is a typography rule inside C** (the inspector's
+`iverdict` block, set in the serif face at a size nothing else gets). Three trees would have been
+three places to fix the same bug, so `/design/a` and `/design/b` are deleted.
 
-**Next, once he picks:** wire the chosen direction to write — verdicts to the ledger, session
-edits to the store, a render button that calls the real pipeline — and retire the two that lose.
+**Also decided:** local web app; stdlib server, no build chain; port 8777; real data or an honest
+dash, never a stand-in; every write goes through the code path the CLI uses, so the GUI cannot
+drift from it.
+
+---
+
+## 5a. What the measurements changed
+
+The mockup looked right and was not an instrument. These are the things that only showed up when
+the page was driven, and the numbers that decided them.
+
+| Symptom | Measured | Cause | Fix |
+| --- | --- | --- | --- |
+| Deck preview stuck on NO SIGNAL on a cold load | 2,036 non-blank canvas pixels against 26,386 in a drawn one | `loadPeaks` returned a cached `null` from an `async` function, so a concurrent caller threw on `.then` and killed the re-render | cache the pending promise; an unhandled rejection now writes `boot failed` onto the page |
+| Meter read −11.8 while nothing played | clock 0:00.0, deck NO SIGNAL, meter showing level | the bar was drawn from the track's measured LUFS, which is not a level | an AnalyserNode on the real output; silence draws an empty meter and `—` |
+| Column headers invisible | `.bhead` box height 6px | `.browser` was a four-row grid with five children, so the header landed in an implicit row and collapsed | five explicit rows, 18px for the header |
+| Deck title cut to "Dol" | title column starved by the artist column | `auto 1fr auto` gave the artist the flexible column | the title gets the flexible column, the artist truncates |
+| Micro-labels below readable contrast | `--ink-3` 4.81:1 on the selected row, disabled PLAY 2.3:1, canvas placeholder 6.81:1 | three separate inks, none chosen against the surface it sat on | 7.07:1 / 5.4:1 / 8.47:1 — AAA for text this small, measured with the WCAG formula, not eyeballed |
+
+Phone, 390x844: `documentElement.scrollWidth` 390 with no element past the right edge, and the
+transport bar sitting exactly on the bottom edge (top 760, height 84). Rows went from 30px to 42px
+and chips from 24px to 32px because a thumb is not a cursor.
 
 ---
 
@@ -152,9 +173,13 @@ edits to the store, a render button that calls the real pipeline — and retire 
 djset serve --port 8777
 ```
 
-- `http://127.0.0.1:8777/design/a` — The Crate
-- `http://127.0.0.1:8777/design/b` — The Sleeve
-- `http://127.0.0.1:8777/design/c` — The Console
+- `http://127.0.0.1:8777/` — the console
+- `/api/bundle` — the whole page state in one response
+- `/api/audio/<track_id>` — the preview file, with Range support
+- `/api/peaks/<track_id>` — decoded peaks, tempo grid, duration
+- `POST /api/verdict`, `POST /api/session`, `POST /api/render` — the three writes
+
+The old `/design/a` and `/design/b` paths 301 to `/`, so a bookmark does not become a 404.
 
 Port 8777 was chosen against the fleet already running on this machine: 9119 (Hermes gateway),
 8420/8421 (TencentDB), 8080 (SearXNG), 30000 (Foundry). It collides with none of them.
