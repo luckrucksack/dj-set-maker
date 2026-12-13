@@ -167,11 +167,15 @@ def _real_ledger_digest() -> str | None:
     return hashlib.sha256(REAL_LEDGER.read_bytes()).hexdigest()
 
 
-def test_root_serves_the_console(base_url: str) -> None:
+def test_root_serves_the_launcher(base_url: str) -> None:
+    """`/` used to be the Console. It is the launcher now: the three apps and where they live,
+    which is the whole point of one port with three routes."""
     status, headers, body = _get(f"{base_url}/")
     assert status == 200
     assert "text/html" in headers["Content-Type"]
-    assert b"console" in body.lower()
+    html = body.decode("utf-8").lower()
+    for word in ("crate", "studio", "set"):
+        assert word in html
 
 
 def test_the_skin_is_served_from_the_family_share(base_url: str, tmp_path: Path, monkeypatch) -> None:
@@ -206,11 +210,39 @@ def test_a_missing_skin_is_an_empty_sheet_and_a_named_path(base_url: str, tmp_pa
 
 
 def test_the_page_loads_the_shared_skin_before_its_own(base_url: str) -> None:
-    """Order is the contract: the skin sets the look, the app's own sheet builds on it."""
-    _, _, body = _get(f"{base_url}/")
+    """Order is the contract: the skin sets the look, the shell builds on it, the app finishes it."""
+    _, _, body = _get(f"{base_url}/crate")
     html = body.decode("utf-8")
-    assert "/skin.css" in html
-    assert html.index("/skin.css") < html.index("console.css")
+    assert html.index("/skin.css") < html.index("/shared/shell.css") < html.index("/crate/crate.css")
+
+
+def test_every_app_has_a_page_and_one_launcher_lists_them(base_url: str) -> None:
+    """Three apps, one port. The launcher is how he finds them from a phone without remembering
+    three ports, so it has to name all three and each one has to answer."""
+    status, _, body = _get(f"{base_url}/")
+    assert status == 200
+    landing = body.decode("utf-8")
+    for route in ("/crate", "/studio", "/set"):
+        assert f'href="{route}"' in landing, f"the launcher does not offer {route}"
+        page_status, _, page = _get(f"{base_url}{route}")
+        assert page_status == 200, f"{route} answered {page_status}"
+        assert "<title>" in page.decode("utf-8")
+
+
+def test_a_page_carries_only_its_own_app(base_url: str) -> None:
+    """The split is in the code: a page that shipped another app's module or sheet would be the
+    Console wearing three names."""
+    for route, mine, theirs in (
+        ("/crate", "/crate/crate.js", ("/studio/studio.js", "/setbuilder/setbuilder.js")),
+        ("/studio", "/studio/studio.js", ("/crate/crate.js", "/setbuilder/setbuilder.js")),
+        ("/set", "/setbuilder/setbuilder.js", ("/crate/crate.js", "/studio/studio.js")),
+    ):
+        _, _, body = _get(f"{base_url}{route}")
+        html = body.decode("utf-8")
+        assert mine in html, f"{route} does not load {mine}"
+        for other in theirs:
+            assert other not in html, f"{route} also loads {other}"
+        assert "/shared/chrome.js" not in html, "the shell is imported by the app, not linked twice"
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

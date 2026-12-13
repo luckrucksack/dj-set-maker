@@ -162,7 +162,7 @@ def test_the_inspector_is_allowed_to_scroll() -> None:
     """
     from djset.gui import server
 
-    css = (Path(__file__).resolve().parents[2] / "djset/gui/static/console.css").read_text()
+    css = (Path(__file__).resolve().parents[2] / "djset/gui/static/shared/shell.css").read_text()
     info = css[css.index("\n.info {"):]
     info = info[: info.index("}")]
     assert "min-height: 0" in info, "the panel must be allowed to shrink below its content"

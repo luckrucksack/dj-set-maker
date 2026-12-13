@@ -41,8 +41,9 @@ One Python process serving two things:
 - **`/api/peaks/<track_id>`** — a downsampled waveform envelope for one library track, decoded
   from its preview file on first request and cached in memory. This is what makes a tracklist look
   like music instead of a list of strings.
-- **Static files** — the three designs, each a directory of `index.html` + CSS + JS, served
-  as-is.
+- **Static files** — per app: a stylesheet and a module under `static/<app>/`, plus the shell
+  (`static/shared/shell.css`, `static/shared/chrome.js`), served as-is. The page markup itself is
+  one template in `djset/gui/apps/page.py` and one fragment per app in `djset/gui/views/`.
 
 `djset serve` is a normal CLI subcommand (`djset/cli.py`), so it starts the same way as
 `djset render` or `djset loops`, and stops with Ctrl-C.
@@ -271,13 +272,64 @@ djset serve --port 8777
 
 The old `/design/a` and `/design/b` paths 301 to `/`, so a bookmark does not become a 404.
 
+### Three apps, one port
+
+The Console became three apps — a crate browser at `/crate`, a mashup studio at `/studio`, a set
+builder at `/set` — and `/` is a launcher that names them. The split is in the code, not in the
+front door: one process, one port, three routes. Chris drives this from a phone over Tailscale, and
+three servers would be three things to start and three ways to be half up.
+
+Each app owns a module (`djset/gui/apps/crate.py`, `studio.py`, `setbuilder.py`), a page fragment
+(`djset/gui/views/`), a stylesheet (`static/<app>/<app>.css`) and a module script
+(`static/<app>/<app>.js`). They share two things and no more: the shell — the crate lid, the
+inspector, the transport dock and their JavaScript — and the family skin. No app imports another;
+the one hook a view fills is its own render, handed to `bootChrome`, and the shell never names a
+view function. A test holds that, because "no view imports another view" is a rule that decays
+silently.
+
+The set builder reads and writes the same project store the studio renders from. It has no store
+of its own: a set edited there is the set the studio sees, and a second copy would be a second
+truth.
+
+**What the split cost, measured.** `console.css` (1,080 lines) became `shared/shell.css` (193
+rules), `crate/crate.css` (29), `studio/studio.css` (76) and `setbuilder/setbuilder.css` (46).
+`console.js` (1,674 lines) became `shared/chrome.js` (849) and the three modules (62 / 502 / 326).
+Two things turned out to be shared and were promoted rather than duplicated: the dock's A/B
+minis, which the studio used to draw and which left the other two pages showing two dashes
+forever, and `.pairline`, the inspector's ledger line, which was written for the studio's pairing
+panel but renders on all three pages. Both were found by the diff, not by reading.
+
+**The acceptance test is the same measurement as the skin lift.** Each of the three views was
+captured in the old Console, then each new page was captured, and the two were diffed element by
+element — computed style and box, only what is actually on screen (the Console kept all three
+panels in the DOM and hid two, so counting hidden nodes would have compared panels nobody sees).
+
+| view | elements before | elements after | style values that moved | boxes that moved |
+| --- | --- | --- | --- | --- |
+| crate browser | 1,754 | 1,754 | 2 | 5 |
+| mashup studio | 1,827 | 1,827 | 2 | 5 |
+| set builder | 2,669 | 2,669 | 2 | 5 |
+
+The two values that moved on every page are the status strip's tag (`console` → `crate` /
+`studio` / `set`) and the margin-left that follows from its new width, plus the five boxes the
+narrower tag shifts with it. Nothing else moved anywhere, and the first run of the diff is what
+caught the two promotions above: before them it showed 17 values on two pages and 38 boxes on the
+studio.
+
+The controls were driven for real as well, because a split can leave every pixel in place and wire
+a button to nothing. The studio rendered Fischerspooner's *Emerge* over The Polyphonic Spree's
+*Love My Way* from the page itself: `-13.02 LUFS · -1.00 dBTP · 125.00 BPM · stretch 3.2% · bed
+lock 6.9 ms`, offered `prefer A` / `prefer B`, and wrote a `keep` line to the ledger. The set
+builder listed 41 entries and 82 dead-entry rows, and moving a row up reordered the set and
+re-derived the grid, with the toast naming the new count.
+
 ### The look is shared, not owned
 
 `/skin.css` is not a file in this repository. The family skin lives at
-`~/.hermes/share/skin/skin.css` and the Console serves it at that path, resolving `$DJ_SKIN` first
-so a test or a fork can point somewhere else. The Console's own `console.css` carries only what
-the Console invented — the crate lid, the scope, the decks and mixer, the set strip, the
-inspector, the transport dock — and loads the skin before it.
+`~/.hermes/share/skin/skin.css` and every app serves it at that path, resolving `$DJ_SKIN` first
+so a test or a fork can point somewhere else. What the Console invented — the crate lid, the
+scope, the decks and mixer, the set strip, the inspector, the transport dock — stayed in this
+repo, and each page loads the skin before its own sheet.
 
 That split is why `console.css` went from 1,246 to 1,101 lines while the skin holds 197: the
 tokens, the type scale, the shell grid, the status strip, the panel grid, the panel header and

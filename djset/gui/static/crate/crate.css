@@ -1,0 +1,114 @@
+/* The crate browser — the scope: the deck preview, its waveform, the ruler and the readouts.
+   Everything else on this page is the shell. */
+
+.deckview { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+
+.deckhead {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 14px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.deckhead b { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.deckhead i { font-style: normal; font-size: 11px; color: var(--ink-2); white-space: nowrap; }
+
+.scopewrap { position: relative; flex: 1; min-height: 120px; margin: 0; background: #0a0d0e; overflow: hidden; }
+
+.scopewrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+
+.playhead {
+  position: absolute;
+  top: 0; bottom: 0;
+  left: 0;
+  width: 1px;
+  background: var(--amber);
+  box-shadow: 0 0 6px rgba(233, 161, 59, 0.5);
+  pointer-events: none;
+  opacity: 0;
+}
+
+.playhead.live { opacity: 1; }
+
+.scopegrid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 48px 100%, 100% 24px;
+}
+
+.readouts {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 1px solid var(--line);
+}
+
+.rd {
+  padding: 8px 12px 9px;
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.rd:nth-child(4n) { border-right: 0; }
+
+.rd span { display: block; font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--ink-3); }
+
+.rd b { display: block; margin-top: 4px; font-family: var(--mono); font-size: 15px; font-weight: 400; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+
+.rd i { font-style: normal; font-family: var(--mono); font-size: 9px; color: var(--ink-3); margin-left: 3px; }
+
+.deckbtns { display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--line); }
+
+@media (max-width: 1000px) {
+.readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.rd:nth-child(2n) { border-right: 0; }
+}
+
+.scoperuler {
+  position: relative;
+  flex: 0 0 15px;
+  height: 15px;
+  border-bottom: 1px solid var(--line);
+  background: #0a0d0e;
+  overflow: hidden;
+}
+
+.rtick {
+  position: absolute;
+  top: 3px;
+  transform: translateX(-50%);
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.rtick:first-child { transform: none; }
+
+.deckbtns .hint { font-family: var(--mono); font-size: 9px; color: var(--ink-2); letter-spacing: 0.02em; }
+
+@media (max-width: 1080px) {
+.readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@media (max-width: 520px) {
+.deckhead { grid-template-columns: 1fr; gap: 2px; }
+.readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.deckhead { grid-template-columns: auto minmax(0, 1.7fr) minmax(0, 1fr); }
+
+.deckhead i { overflow: hidden; text-overflow: ellipsis; }
+
+@media (max-width: 520px) {
+.deckhead { grid-template-columns: minmax(0, 1fr) auto; }
+.deckhead i { display: none; }
+}

@@ -10,6 +10,10 @@ The server is the only place the browser can reach the machine, so every write i
 narrow endpoint — never a generic "run this" hook:
 
     GET  /skin.css                the family's shared stylesheet, from ~/.hermes/share/skin
+    GET  /                        the launcher: the three apps and where they live
+    GET  /crate                   the crate browser
+    GET  /studio                  the mashup studio
+    GET  /set                     the set builder
     GET  /api/bundle              everything the page renders
     GET  /api/peaks/<id>          waveform envelope, bar grid, duration
     GET  /api/flavor/<name>       one flavor with every module parameter
@@ -38,6 +42,8 @@ import threading
 import urllib.parse
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from . import apps
 from pathlib import Path
 from typing import Any
 
@@ -297,7 +303,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._skin()
                 return
             if path in ("/", "/index.html"):
-                self._file(STATIC / "index.html")
+                self._send(200, apps.landing().encode(), "text/html; charset=utf-8")
+                return
+            if path in apps.ROUTES:
+                page = apps.page_for(path)
+                if page is None:  # the route table and the app registry disagree
+                    self._error(500, f"no page for registered route {path}")
+                else:
+                    self._send(200, page.encode(), "text/html; charset=utf-8")
                 return
             if path in ("/favicon.ico", "/apple-touch-icon.png"):
                 self._send(204, b"", "image/png")
