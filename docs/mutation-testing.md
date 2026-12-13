@@ -23,8 +23,13 @@ scored different numbers depending only on how the test runs were isolated.
 | `analyze/probe.py` | one shared worktree | 5 | 1/5 |
 | `analyze/probe.py` | one shared worktree | 5 | 1/5 |
 | `analyze/probe.py` | one worktree per file | 5 | 1/5 |
+| `store/db.py` | one worktree per file | 2 | 29/30 |
+| `store/db.py` | one worktree per file | 4 | 0/30 |
 
-`base.py` moves by a factor of fourteen between two isolation strategies. Inside
+`base.py` moves by a factor of fourteen between two isolation strategies, and
+`store/db.py` goes from 29 of 30 killed to none of 30 at the same commit with the
+same tests and the same per-file worktrees, differing only in how many sessions
+ran at once. Inside
 each strategy the number repeats — the per-file configuration gave 1/30 twice,
 under five concurrent jobs and under one — so this is not run-to-run noise that
 more runs would average away. It is a stable difference caused by where the test
