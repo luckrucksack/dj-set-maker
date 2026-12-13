@@ -19,6 +19,10 @@ narrow endpoint — never a generic "run this" hook:
     POST /api/render              render the loaded bed through a flavor
     GET  /api/render/status       job state
     GET  /api/render/file/<job>   the rendered file, with Range support
+    POST /api/mashup              render a pairing: the lead over the bed, through the CLI
+    GET  /api/mashup/status       job state, with the elapsed time
+    GET  /api/mashup/renders      finished pairings, for A/B
+    GET  /api/mashup/file/<name>  a finished pairing, with Range support
 """
 
 from __future__ import annotations
@@ -148,6 +152,47 @@ class Handler(BaseHTTPRequestHandler):
                     status=202,
                 )
                 return
+            if path == "/api/mashup":
+                self._json(
+                    actions.mashup_render(
+                        lead_id=str(body.get("lead_id") or ""),
+                        bed_id=str(body.get("bed_id") or ""),
+                        flavor=str(body.get("flavor") or "identity"),
+                        seconds=body.get("seconds"),
+                        duck=float(body.get("duck") or 0.0),
+                        bed_under=float(body.get("bed_under") or 3.0),
+                        lead_in_full=bool(body.get("lead_in_full", True)),
+                    ),
+                    status=202,
+                )
+                return
+            if path == "/api/set/edit":
+                self._json(
+                    actions.set_edit(
+                        project_id=str(body.get("project_id") or ""),
+                        op=str(body.get("op") or ""),
+                        index=int(body.get("index") or 0),
+                    )
+                )
+                return
+            if path == "/api/set/repoint":
+                self._json(
+                    actions.set_repoint(
+                        project_id=str(body.get("project_id") or ""),
+                        index=int(body.get("index") or 0),
+                        path=(str(body["path"]) if body.get("path") else None),
+                    )
+                )
+                return
+            if path == "/api/export":
+                self._json(
+                    actions.set_export(
+                        project_id=str(body.get("project_id") or ""),
+                        formats=body.get("formats") if isinstance(body.get("formats"), list) else None,
+                    ),
+                    status=202,
+                )
+                return
             self._error(404, f"no POST route {path}")
         except (KeyError, ValueError, FileNotFoundError) as exc:
             self._error(400, str(exc))
@@ -174,6 +219,40 @@ class Handler(BaseHTTPRequestHandler):
                 target = actions.render_file(path.rsplit("/", 1)[-1])
                 if target is None:
                     self._error(404, "no finished render under that job")
+                else:
+                    self._stream(target, "audio/wav")
+                return
+            if path == "/api/mashup/status":
+                job = urllib.parse.parse_qs(parsed.query).get("job", [None])[0]
+                self._json(actions.mashup_status(job))
+                return
+            if path == "/api/export/status":
+                job = urllib.parse.parse_qs(parsed.query).get("job", [None])[0]
+                self._json(actions.export_status(job))
+                return
+            if path == "/api/export/file":
+                q = urllib.parse.parse_qs(parsed.query)
+                job = (q.get("job", [None])[0]) or ""
+                name = (q.get("name", [None])[0]) or ""
+                target = actions.export_file(job, name)
+                if target is None:
+                    self._error(404, "no exported file under that job")
+                else:
+                    self._stream(target, "application/octet-stream")
+                return
+            if path == "/api/mashup/renders":
+                query = urllib.parse.parse_qs(parsed.query)
+                self._json(
+                    actions.mashup_renders(
+                        lead_id=query.get("lead", [None])[0],
+                        bed_id=query.get("bed", [None])[0],
+                    )
+                )
+                return
+            if path.startswith("/api/mashup/file/"):
+                target = actions.mashup_file(path.rsplit("/", 1)[-1])
+                if target is None:
+                    self._error(404, "no finished pairing under that name")
                 else:
                     self._stream(target, "audio/wav")
                 return

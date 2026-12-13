@@ -344,40 +344,51 @@ def save_plan(
                 now,
             ),
         )
-        for t in transitions:
-            conn.execute(
-                """INSERT INTO mix_transition(transition_id, project_id, from_index, to_index,
-                        start_bar, length_bars, duration_bars, kind, curve, strength, fx_in, fx_out,
-                        bass_swap_at, bass_gap_beats, phrase_bars, tempo_ratio, harmonic_json,
-                        vocal_overlap, energy_delta, out_beat, in_beat, params_json, created_at)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    uuid.uuid4().hex,
-                    project_id,
-                    t.from_index,
-                    t.to_index,
-                    placements[t.to_index].start_beat / 4.0,
-                    t.duration_bars,
-                    t.duration_bars,
-                    t.kind,
-                    t.curve,
-                    t.strength,
-                    t.fx_in,
-                    t.fx_out,
-                    t.bass_swap_at,
-                    t.bass_gap_beats,
-                    t.phrase_bars,
-                    t.tempo_ratio,
-                    json.dumps(t.harmonic),
-                    1 if t.vocal_overlap else 0,
-                    t.energy_delta,
-                    t.out_beat,
-                    t.in_beat,
-                    json.dumps(t.to_params()),
-                    now,
-                ),
-            )
+        write_transitions(conn, project_id, placements, transitions, now)
     return {"set_id": set_id, "project_id": project_id}
+
+
+def write_transitions(conn, project_id, placements, transitions, now=None) -> None:
+    """Write one project's transitions, keyed to the placements they join.
+
+    The single statement that turns Transition objects into rows. Reordering a set re-derives its
+    junctions, and that path must write the identical columns — two INSERTs for one table drift
+    the first time a column is added, and the drift is silent.
+    """
+    now = now or utcnow()
+    for t in transitions:
+        conn.execute(
+            """INSERT INTO mix_transition(transition_id, project_id, from_index, to_index,
+                    start_bar, length_bars, duration_bars, kind, curve, strength, fx_in, fx_out,
+                    bass_swap_at, bass_gap_beats, phrase_bars, tempo_ratio, harmonic_json,
+                    vocal_overlap, energy_delta, out_beat, in_beat, params_json, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                uuid.uuid4().hex,
+                project_id,
+                t.from_index,
+                t.to_index,
+                placements[t.to_index].start_beat / 4.0,
+                t.duration_bars,
+                t.duration_bars,
+                t.kind,
+                t.curve,
+                t.strength,
+                t.fx_in,
+                t.fx_out,
+                t.bass_swap_at,
+                t.bass_gap_beats,
+                t.phrase_bars,
+                t.tempo_ratio,
+                json.dumps(t.harmonic),
+                1 if t.vocal_overlap else 0,
+                t.energy_delta,
+                t.out_beat,
+                t.in_beat,
+                json.dumps(t.to_params()),
+                now,
+            ),
+        )
 
 
 def load_plan(conn, project_id: str) -> dict:

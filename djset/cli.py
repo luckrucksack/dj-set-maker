@@ -388,10 +388,23 @@ def _build_parser() -> _DjsetArgumentParser:
         "build", parents=[common],
         help="Separate a lead's voice, measure it, and render it against a bed",
     )
-    mashup_build.add_argument("--lead", required=True, metavar="ARTIST - TRACK",
+    mashup_build.add_argument("--lead", required=False, metavar="ARTIST - TRACK",
                               help="the lead, as the library names it")
-    mashup_build.add_argument("--bed", required=True, metavar="ARTIST - TRACK",
+    mashup_build.add_argument("--bed", required=False, metavar="ARTIST - TRACK",
                               help="the bed, as the library names it")
+    # The console knows a track by the file it holds, not by the credit a catalogue spells it
+    # with -- the preview on disk is "4 Etoiles - Doly [1638aac5].m4a" while the catalogue says
+    # "4 Étoiles". Resolving the accent-free name would pick the wrong file or none, so a caller
+    # that already has the path passes the path and the credit is read off the filename.
+    mashup_build.add_argument("--lead-file", default=None, metavar="PATH",
+                              help="the lead's audio, by path (instead of --lead)")
+    mashup_build.add_argument("--bed-file", default=None, metavar="PATH",
+                              help="the bed's audio, by path (instead of --bed)")
+    # No separator on this machine, or a lead that should be heard whole: render the lead's own
+    # mix as the top layer and say so in the plan. A "vs." render is a real object; a render that
+    # claimed to hold an isolated voice it never had is not.
+    mashup_build.add_argument("--lead-in-full", action="store_true",
+                              help="use the lead's own mix as the top layer, with no separation")
     mashup_build.add_argument("--out", required=True, metavar="WAV", help="where to write the render")
     mashup_build.add_argument("--plan", default=None, metavar="JSON",
                               help="measurement sidecar (default: the render's path with .json)")
@@ -1124,6 +1137,45 @@ def _split_credit(text: str) -> tuple[str, str]:
     return artist.strip(), track.strip()
 
 
+def _credit_from_path(path: Path) -> tuple[str, str]:
+    """The ``ARTIST - TRACK`` credit a preview's own filename already carries.
+
+    The library stores a preview as ``Artist - Title [hash].m4a``, so a caller holding the path
+    has the credit in hand and does not need to guess how the catalogue spells it. Refusing a
+    filename without a `` - `` is deliberate: inventing an artist from a bare title would put a
+    made-up name in the plan.
+    """
+    stem = path.stem
+    if stem.endswith("]") and " [" in stem:
+        stem = stem[: stem.rindex(" [")]
+    if " - " not in stem:
+        raise UsageError(f"cannot read an 'ARTIST - TRACK' credit from {path.name}")
+    artist, track = stem.split(" - ", 1)
+    if not artist.strip() or not track.strip():
+        raise UsageError(f"cannot read an 'ARTIST - TRACK' credit from {path.name}")
+    return artist.strip(), track.strip()
+
+
+def _mashup_source(
+    credit: str | None, path: str | None, role: str
+) -> tuple[str, str, Path]:
+    """Resolve one side of a pairing to (artist, track, audio path), by name or by file."""
+    from djset.mashup import pipeline
+
+    if path:
+        source = Path(path)
+        if not source.is_file():
+            raise UsageError(f"no {role} file at {source}")
+        artist, track = _credit_from_path(source)
+        return artist, track, source
+    if not credit:
+        raise UsageError(
+            f"mashup build needs --{role} 'ARTIST - TRACK' or --{role}-file PATH"
+        )
+    artist, track = _split_credit(credit)
+    return artist, track, pipeline.resolve_preview(artist, track)
+
+
 def _cmd_mashup_status(args: argparse.Namespace) -> tuple[int, int, dict[str, Any], list[dict], list[dict], list[str]]:
     """Say what the separation stage is, and print the clause that governs its weights."""
     from djset.mashup.pipeline import separator_status
@@ -1152,32 +1204,59 @@ def _lead_timing_line(vocal_measure: Any) -> str:
     return f"{base} -- drift not measurable without a lattice of his own"
 
 
+def _lead_layer_line(vocal_measure: Any, args: argparse.Namespace) -> str:
+    """One line about the top layer: what it is, then how its timing measured."""
+    if getattr(args, "lead_in_full", False):
+        return (
+            "the lead's own mix, no separation -- nothing here is an isolated voice, so the "
+            "bed is competing with the lead's own backing"
+        )
+    if getattr(args, "vocal", None):
+        return f"a stem you supplied ({Path(args.vocal).name}) -- {_lead_timing_line(vocal_measure)}"
+    return f"his stem -- {_lead_timing_line(vocal_measure)}"
+
+
 def _cmd_mashup_build(args: argparse.Namespace, cfg: Config) -> tuple[int, int, dict[str, Any], list[dict], list[dict], list[str]]:
     """Separate, measure, gate and render one pairing. The plan is written beside the render."""
     from djset.mashup import pipeline
     from djset.mashup.build import Layer
     from djset.mashup.naming import filename, label
 
-    lead_artist, lead_track = _split_credit(args.lead)
-    bed_artist, bed_track = _split_credit(args.bed)
-
-    lead_src = pipeline.resolve_preview(lead_artist, lead_track)
-    bed_src = pipeline.resolve_preview(bed_artist, bed_track)
+    lead_artist, lead_track, lead_src = _mashup_source(args.lead, args.lead_file, "lead")
+    bed_artist, bed_track, bed_src = _mashup_source(args.bed, args.bed_file, "bed")
 
     stems_dir = Path(args.stems_dir) if args.stems_dir else (
         Path.home() / ".local" / "share" / "djset" / "mashup-stems" / "roformer"
     )
     slug = pipeline_slug(f"{lead_artist} - {lead_track}")
-    if args.vocal:
-        separation = {"path": str(args.vocal), "model": "supplied", "cached": True,
-                      "seconds": None, "licence": None}
+    if args.lead_in_full and args.vocal:
+        raise UsageError("--lead-in-full and --vocal are two different top layers; pick one")
+    if args.lead_in_full:
+        # No separator ran, so nothing here may read as a separated voice. `kind` travels into
+        # the plan and is the field a reader checks before believing the top layer is his voice
+        # alone; `model` says the same thing in words for a human reading the JSON.
+        separation = {
+            "path": str(lead_src),
+            "model": "none -- the lead's own mix, no separation",
+            "kind": "full_mix",
+            "cached": True,
+            "seconds": None,
+            "licence": None,
+        }
+    elif args.vocal:
+        separation = {"path": str(args.vocal), "model": "supplied", "kind": "supplied",
+                      "cached": True, "seconds": None, "licence": None}
     else:
         try:
             separation = pipeline.separate_vocal(
                 lead_src, out_dir=stems_dir, slug=slug, force=args.force_separate
             )
         except pipeline.SeparatorUnavailable as exc:
-            raise UsageError(str(exc)) from exc
+            raise UsageError(
+                f"{exc} -- pass --lead-in-full to render the lead's own mix as the top layer "
+                f"instead, or --vocal with a stem you already have"
+            ) from exc
+        separation.setdefault("kind", "isolated_vocal")
 
     # The placement lattice comes from his recording, not from the isolated voice: a solo singer
     # gives the tracker almost nothing rhythmic. That lattice is the *band's* time -- it is the
@@ -1282,6 +1361,9 @@ def _cmd_mashup_build(args: argparse.Namespace, cfg: Config) -> tuple[int, int, 
             "stretch_within_limit": ratio["within_limit"],
             "band_grid_trusted": vocal_measure.trusted,
             "lead_grid_trusted": vocal_measure.vocal_trusted,
+            # True means the top layer is the lead's own mix, not an isolated voice. A reader
+            # who skips the words in `separation` still cannot mistake what was rendered.
+            "lead_in_full": bool(args.lead_in_full),
             "low_articulation": vocal_measure.articulation is not None
             and vocal_measure.articulation < 0.479,
             "bed_pulse_ok": facts.pulse is None or facts.pulse >= 0.35,
@@ -1310,7 +1392,7 @@ def _cmd_mashup_build(args: argparse.Namespace, cfg: Config) -> tuple[int, int, 
         f"  cut on: {lead_track} -- the band's grid: {vocal_measure.bpm:.2f} BPM, "
         f"{vocal_measure.excerpt_residual_ms:.1f} ms residual "
         f"({vocal_measure.drift_cents:+.1f} cents first half to second)",
-        f"  lead:  his stem -- {_lead_timing_line(vocal_measure)}",
+        f"  lead:  {_lead_layer_line(vocal_measure, args)}",
         f"  bed:  {bed_track} -- {bed_clock.bpm:.2f} BPM, stretched "
         f"{ratio['stretch_pct']:+.2f} % at {ratio['ratio_label']}",
         f"  key:  {vocal_measure.camelot or '?'} vs {facts.camelot or '?'} "

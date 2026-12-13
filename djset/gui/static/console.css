@@ -486,6 +486,42 @@ input { font: inherit; color: inherit; }
 .strow .e i { display: block; height: 100%; background: #46585d; }
 .strow.gone .t { color: var(--ink-3); }
 
+/* The admission block: every entry that cannot play, in words. */
+.setdead {
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  background: #0d1113;
+  max-height: 34%;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 6px 14px 8px;
+}
+.sdhead { font-size: 10.5px; color: var(--ink-2); padding: 2px 0 6px; line-height: 1.45; }
+.sdrow {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1.1fr) minmax(0, 1.3fr) auto minmax(0, 1.1fr);
+  gap: 10px;
+  align-items: baseline;
+  font-size: 10px;
+  padding: 1px 0;
+}
+.sdrow .no { font-family: var(--mono); font-size: 9px; color: var(--ink-3); }
+.sdwhat { color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sdwhy { color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sdmatch { color: var(--ink-3); font-size: 9.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sdgo {
+  font: inherit;
+  font-size: 9.5px;
+  height: 18px;
+  padding: 0 7px;
+  background: #16201f;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.sdgo:hover { background: #1d2b29; border-color: var(--ink-3); }
+
 /* -------------------------------------------------------------------- info */
 
 .info {
@@ -1132,3 +1168,79 @@ input { font: inherit; color: inherit; }
   .deckhead { grid-template-columns: minmax(0, 1fr) auto; }
   .deckhead i { display: none; }
 }
+
+/* ------------------------------------------------------- pairing studio (mix view) */
+
+/* Crate-to-deck. Small, always visible, and quiet until the row is hovered: the row is still
+   one click for selection, and the two letters are the only shortcut on it. */
+.brow .rowload { display: flex; gap: 2px; align-items: center; }
+.brow .ld {
+  width: 16px; height: 16px; padding: 0; line-height: 1;
+  font-family: var(--mono); font-size: 8.5px; color: var(--ink-3);
+  background: transparent; border: 1px solid var(--line-2); border-radius: 2px; cursor: pointer;
+}
+.brow .ld:hover { color: var(--bg); background: var(--amber); border-color: var(--amber); }
+.brow.sel .ld { color: var(--ink-2); }
+
+.deckctl { display: flex; gap: 8px; align-items: center; padding: 6px 0 0; }
+.deckctl .deckplay { font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.06em; }
+.deckctl .hint, .renderstatus .hint { font-family: var(--mono); font-size: 8.5px; color: var(--ink-3); }
+
+/* The mode picker sits in the program row, left of the flavours, because it decides whether a
+   flavour means anything at all. */
+.modepick { display: flex; gap: 2px; padding-right: 8px; border-right: 1px solid var(--line); margin-right: 6px; }
+.modepick .mode {
+  font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.08em; text-transform: uppercase;
+  padding: 4px 7px; color: var(--ink-3); background: transparent;
+  border: 1px solid var(--line-2); border-radius: 2px; cursor: pointer;
+}
+.modepick .mode.on { color: var(--bg); background: var(--amber); border-color: var(--amber); }
+.prog.dim { opacity: 0.45; }
+
+.pairhead { display: flex; align-items: baseline; gap: 10px; padding: 2px 0 6px; min-width: 0; }
+.pairhead .pside { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.pairhead .pside b {
+  font-family: var(--sans); font-size: 12px; font-weight: 500; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 30ch;
+}
+.pairhead .arrow {
+  font-family: var(--mono); font-size: 8.5px; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--ink-3);
+}
+.pairfacts { display: flex; gap: 18px; padding: 0 0 8px; }
+
+.renderstatus .topnote {
+  font-family: var(--mono); font-size: 9px; color: var(--amber); margin: 4px 0 0;
+  letter-spacing: 0.02em;
+}
+
+/* A/B — two takes of one pairing, each with its own transport, side by side. */
+.abbox { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.abrow { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.abside {
+  border: 1px solid var(--line-2); border-radius: 2px; padding: 6px 8px;
+  background: var(--panel-2); min-width: 0;
+}
+.abside.playing { border-color: var(--amber); }
+.abside .abh { display: flex; justify-content: space-between; align-items: baseline; }
+.abside .abh b { font-family: var(--mono); font-size: 10px; color: var(--ink-2); }
+.abside audio { width: 100%; height: 28px; margin: 4px 0 2px; }
+.abside .figs { font-family: var(--mono); font-size: 8.5px; color: var(--ink-3); }
+.abpref { display: flex; gap: 6px; align-items: center; padding-top: 8px; }
+.abpref .act { font-family: var(--mono); font-size: 9px; }
+
+/* Set view: order controls and export. */
+.strow .sctl { display: flex; gap: 2px; justify-content: flex-end; }
+.strow .mv {
+  width: 18px; height: 18px; padding: 0; line-height: 1;
+  font-family: var(--mono); font-size: 10px; color: var(--ink-3);
+  background: transparent; border: 1px solid var(--line-2); border-radius: 2px; cursor: pointer;
+}
+.strow .mv:hover:not(:disabled) { color: var(--bg); background: var(--amber); border-color: var(--amber); }
+.strow .mv:disabled { opacity: 0.25; cursor: default; }
+.strow .mv.rm:hover:not(:disabled) { background: var(--red); border-color: var(--red); }
+
+.setexp { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 4px 0 0; }
+.setexp .lbl, .setexp .hint { font-family: var(--mono); font-size: 8.5px; color: var(--ink-3); }
+.setexp .bad { font-family: var(--mono); font-size: 9px; color: var(--red-ink); }
+.setexp .fname { font-family: var(--mono); font-size: 8.5px; color: var(--ink-3); }

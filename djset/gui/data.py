@@ -353,6 +353,118 @@ def flavors() -> list[dict[str, Any]]:
 # --------------------------------------------------------------------------- session
 
 
+# ------------------------------------------------------------------- preview pool
+
+#: Filename suffixes that are audio. The previews directory also holds JSON sidecars.
+_AUDIO_EXT = {".m4a", ".mp3", ".wav", ".flac", ".aac", ".ogg"}
+_FOLD_STOP = {"the", "a", "an", "and", "of", "feat", "ft", "remaster", "remastered", "version", "vs"}
+_preview_cache: dict[str, Any] = {"key": None, "index": None}
+
+
+def _fold_work(text: str, keep_parens: bool = False) -> str:
+    """A work's identity with the spelling noise removed: accents, case, punctuation, brackets.
+
+    The catalogue spells ``4 Étoiles``; the preview on disk is ``4 Etoiles``. Matching on the raw
+    strings finds nothing, and matching on paths finds nothing either, because these are two
+    different libraries. Folding both sides to unaccented lowercase words is what makes "the same
+    work, spelled two ways" answerable at all.
+    """
+    import unicodedata
+
+    s = unicodedata.normalize("NFKD", str(text or ""))
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = s.replace("&", " and ")
+    if not keep_parens:
+        s = re.sub(r"\([^)]*\)", " ", s.lower())
+    else:
+        s = s.lower()
+    s = re.sub(r"[^a-z0-9]+", " ", s)
+    return " ".join(s.split())
+
+
+def _work_tokens(text: str, keep_parens: bool = False) -> frozenset[str]:
+    return frozenset(
+        t for t in _fold_work(text, keep_parens).split() if t not in _FOLD_STOP
+    )
+
+
+def _credit_of_path(path: Path) -> tuple[str, str]:
+    stem = path.stem
+    if stem.endswith("]") and " [" in stem:
+        stem = stem[: stem.rindex(" [")]
+    if " - " in stem:
+        artist, _, title = stem.partition(" - ")
+        return artist.strip(), title.strip()
+    return "", stem.strip()
+
+
+def preview_index() -> dict[str, Any]:
+    """Every audio file in the preview pool, folded for work matching.
+
+    Rebuilt only when the directory's file count or mtime changes, so a page load does not stat
+    357 files. The pool is read from disk rather than from the catalogue on purpose: the
+    catalogue holds 170 rows while the directory holds more audio than that, and a track that
+    exists but was never catalogued can still be repointed to.
+    """
+    root = PREVIEWS
+    if not root.is_dir():
+        return {"by_work": {}, "by_title": {}, "count": 0}
+    files = sorted(p for p in root.iterdir() if p.suffix.lower() in _AUDIO_EXT)
+    key = (str(root), len(files), files[-1].stat().st_mtime_ns if files else 0)
+    if _preview_cache["key"] == key:
+        return _preview_cache["index"]
+    by_work: dict[tuple[str, str], Path] = {}
+    by_title: dict[str, list[Path]] = {}
+    for f in files:
+        artist, title = _credit_of_path(f)
+        by_work.setdefault((_fold_work(artist), _fold_work(title)), f)
+        by_title.setdefault(_fold_work(title), []).append(f)
+    index = {"by_work": by_work, "by_title": by_title, "count": len(files)}
+    _preview_cache["key"] = key
+    _preview_cache["index"] = index
+    return index
+
+
+def match_preview(artist: str, title: str) -> dict[str, Any] | None:
+    """The playable preview of this work, if the pool holds one, with how it was matched.
+
+    Two strengths, both reported. ``artist+title`` is the same credit folded; ``title+artist
+    tokens`` is the same title with one artist name containing the other, which catches
+    "Siouxsie and the Banshees" against "Siouxsie & The Banshees" and nothing weaker. A preview
+    whose title carries extra words the set's title does not (a remix, a live cut) is marked
+    ``same_work_but`` so the offer never claims to be the record he had.
+    """
+    if not artist and not title:
+        return None
+    idx = preview_index()
+    if not idx["count"]:
+        return None
+    a, t = _fold_work(artist), _fold_work(title)
+    hit = idx["by_work"].get((a, t))
+    how = "artist+title"
+    if hit is None:
+        for cand in idx["by_title"].get(t, []):
+            ca = _work_tokens(_credit_of_path(cand)[0])
+            mine = _work_tokens(artist)
+            if mine and (mine <= ca or ca <= mine):
+                hit, how = cand, "title+artist tokens"
+                break
+    if hit is None:
+        return None
+    c_artist, c_title = _credit_of_path(hit)
+    # The remix marker lives inside the brackets that the identity fold removes, so it is read
+    # back verbatim: a preview of the same work that is not the same mix has to say so in the
+    # pool's own words, not in a bag of sorted tokens.
+    variant = " ".join(re.findall(r"\(([^)]*)\)", c_title)).strip()
+    return {
+        "path": str(hit),
+        "artist": c_artist,
+        "title": c_title,
+        "how": how,
+        "same_work_but": variant,
+    }
+
+
 def session() -> dict[str, Any]:
     """The mix as it stands: the project with the most tracks in the project store."""
     if not PROJECT_DB.exists():
@@ -387,6 +499,25 @@ def session() -> dict[str, Any]:
     for i, item in enumerate(order):
         slug = item.get("title") or ""
         name = display_name(slug)
+        if not name["title"]:
+            # A slug the ledger cannot resolve is still the only name this entry has. Printing
+            # two dashes would hide which track is missing its audio.
+            name = {"artist": name["artist"], "title": slug.replace("-", " ")}
+        on_disk = bool(item.get("path") and Path(item["path"]).exists())
+        # A dead entry keeps its place in the set and carries the reason it cannot play. Dropping
+        # it would quietly shrink a 41-track set to nothing, which is a worse lie than a broken
+        # path: the set is a record of what he built, and the record survives the audio.
+        play = {
+            "ok": on_disk,
+            "reason": ""
+            if on_disk
+            else (
+                f"its audio was {item['path']}, which is no longer on disk"
+                if item.get("path")
+                else "the project store has no audio path for this entry"
+            ),
+            "preview": None if on_disk else match_preview(name["artist"], name["title"]),
+        }
         tracks.append(
             {
                 "index": i + 1,
@@ -398,11 +529,16 @@ def session() -> dict[str, Any]:
                 "energy": round(_num(item.get("energy")) or 0, 4) if item.get("energy") is not None else None,
                 "seconds": _num(item.get("duration_s")),
                 "in_beat": _num(item.get("in_beat")),
-                "audio": bool(item.get("path") and Path(item["path"]).exists()),
+                "audio": on_disk,
+                "source": "preview" if item.get("source") == "preview" else "full",
+                "play": play,
             }
         )
     total = sum(float(t["seconds"] or 0.0) for t in tracks)
+    playable = sum(float(t["seconds"] or 0.0) for t in tracks if t["audio"])
     return {
+        "playable_seconds": round(playable, 1),
+        "playable_tracks": sum(1 for t in tracks if t["audio"]),
         "name": row["name"] or "untitled",
         "project_id": project_id,
         "master_tempo": round(_num(row["master_tempo"]) or 0, 2) or None,
