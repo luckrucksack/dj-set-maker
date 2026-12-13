@@ -478,7 +478,9 @@ def _run_mashup(
         if proc.returncode != 0 or not out.is_file():
             # The CLI's own words, not a rewrite of them: a gate refusal names the measurement
             # that failed, and that is the sentence he needs to read.
-            message = _last_line(proc.stderr) or _last_line(proc.stdout) or "the build wrote no file"
+            message = _failure_message(proc.stderr) or _last_line(proc.stdout) or (
+                "the build wrote no file"
+            )
             stage(state="failed", stage="failed", error=message)
             return
 
@@ -514,6 +516,21 @@ def _last_line(text: str) -> str:
         if line:
             return line
     return ""
+
+
+def _failure_message(text: str) -> str:
+    """The line that says what failed, not the line that comes last.
+
+    The CLI writes ``error[usage]: <what>`` and then, for a gate refusal, the remedies underneath.
+    Taking the last line of that stream reports the remedy and drops the measurement, which is the
+    one sentence worth reading. So a line that opens with ``error[`` wins; anything else — a
+    traceback, a bare message — falls back to the last non-empty line as before.
+    """
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    for line in lines:
+        if line.startswith("error["):
+            return line
+    return _last_line(text)
 
 
 def _plan_summary(plan: dict[str, Any]) -> dict[str, Any]:

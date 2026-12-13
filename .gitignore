@@ -16,3 +16,7 @@ __pycache__/
 *.wma
 bench/latest.json
 .worktrees/
+# pytest-cov / coverage.py artifacts. A test run's own output, not the repo's.
+.coverage
+.coverage.*
+htmlcov/

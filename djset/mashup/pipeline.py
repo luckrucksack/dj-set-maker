@@ -73,6 +73,10 @@ __all__ = [
     "MODEL_CLAUSE",
     "MODEL_DEFAULT",
     "SECOND_OPINION_CLAUSE",
+    "BedVerdict",
+    "GATE_BLEED_DB",
+    "gate_threshold_db",
+    "judge_bed",
     "SECOND_OPINION_MODEL",
     "SeparatorUnavailable",
     "VocalMeasure",
@@ -138,6 +142,133 @@ BASS_TRADE_SLACK_DB = 0.0
 
 #: Where the per-stem decision record goes, and the append-only log beside it.
 DECISION_SUFFIX = ".decision.json"
+
+#: Refuse a render whose separated voice left the bed explaining more than this, in dB.
+#:
+#: The dial :data:`FLAG_BLEED_DB` is a *note*: it decides whether to spend a second opinion, so it is
+#: generous. This one decides whether the render happens at all, so it is strict, and the two answer
+#: different questions — try to fix a flagged stem before refusing it.
+#:
+#: Set from the ten records of docs/separation-sota.md §7.1, separated with the shipped model and
+#: scored with :func:`djset.surgery.bleed.bleed_margin`, which needs no ground truth: the mixture and
+#: the stem the separator just produced are the whole input.
+#:
+#:     the four that fail    −18.32 … −11.98 dB
+#:     the six that pass    −32.34 … −20.81 dB
+#:
+#: The window between the dirtiest acceptable record (−20.81) and the cleanest failing one (−18.32) is
+#: **2.49 dB wide**, and any threshold inside it classifies all ten correctly. −19.5 is its midpoint,
+#: so the margin is 1.3 dB on each side rather than 0.2 against one record. It is a fitted value on
+#: ten records, not a law: the honest reading is that a record landing between −20.8 and −18.3 is
+#: outside what this sample can decide, and the refusal says so by printing the number.
+#:
+#: The shipped note threshold of −17.0 sits *above* that window and misses Neil Diamond, the cleanest
+#: of the four failures, by 1.3 dB. That is the whole reason this dial is not the same one.
+#:
+#: Why not the null-normalised margin (bleed minus chance): it does not separate these ten at all.
+#: Measured, the gap is 0.03 dB — Cowboy Junkies (+9.57) and Neil Diamond (+9.60) are tied — because
+#: the chance floor moves per record by more than the effect does. ``leak_share_db`` minus its own
+#: chance separates wider (4.11 dB) but needs a foreign vocal stem at render time, which is a second
+#: separator pass; it is the better metric the day a null stem is cached and reused.
+GATE_BLEED_DB = -19.5
+
+#: Override for :data:`GATE_BLEED_DB`, in the same units.
+GATE_ENV = "DJSET_GATE_BLEED_DB"
+
+
+def gate_threshold_db(value: float | None = None) -> float:
+    """The gate's threshold, from the caller, the environment, or :data:`GATE_BLEED_DB`."""
+    if value is not None:
+        return float(value)
+    raw = os.environ.get(GATE_ENV)
+    if raw is None or not raw.strip():
+        return GATE_BLEED_DB
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise ValueError(f"{GATE_ENV} is not a number: {raw!r}") from exc
+
+
+@dataclass(frozen=True)
+class BedVerdict:
+    """Whether a separated voice may be rendered, with the numbers that decided it.
+
+    Two figures, deliberately, because one of them can lie. ``bleed_db`` divides by the residual
+    bed's own band energy, which the stem shapes, and its numerator is a Wiener projection that
+    saturates — docs/separation-sota.md §7.13. ``leak_share_db`` measures duplication against the
+    **mix**, a reference the stem cannot move. The two do not rank the ten records identically —
+    Wyclef and Voodoo Daddy swap, and so do Patsy Cline and Cowboy Junkies — but they agree on the
+    split into dirty and clean and on which four are worst, which is the agreement the gate needs.
+    It reads the first because that one needs no null, and prints the second because a reader who
+    sees both agreeing can trust the refusal.
+    """
+
+    record: str
+    bleed_db: float
+    leak_share_db: float
+    threshold_db: float
+    accepted: bool = False
+    """The caller was told and chose to render anyway; the plan records that."""
+
+    @property
+    def refused(self) -> bool:
+        return self.bleed_db > self.threshold_db and not self.accepted
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "record": self.record,
+            "bleed_db": round(self.bleed_db, 2),
+            "leak_share_db": round(self.leak_share_db, 2),
+            "threshold_db": round(self.threshold_db, 2),
+            "refused": self.refused,
+            "accepted": self.accepted,
+        }
+
+    def line(self) -> str:
+        state = "refused" if self.refused else ("accepted" if self.accepted else "passed")
+        return (
+            f"bed bleed {self.bleed_db:+.2f} dB (gate {self.threshold_db:+.1f} dB), "
+            f"leak share {self.leak_share_db:+.2f} dB -- {state}"
+        )
+
+    def refusal(self) -> str:
+        """What the caller is told instead of a render. Names the record, the number, and the way out."""
+        return (
+            f"{self.record}: the bed still holds a copy of the voice -- {self.bleed_db:.2f} dB of "
+            f"its voice band is explained by the stem, past the {self.threshold_db:.1f} dB gate "
+            f"(leak share {self.leak_share_db:.2f} dB). A stem that scores here renders with "
+            f"audible voice still in the bed, and no post-pass in this repo can reach it "
+            f"(docs/separation-sota.md 7.15, 7.16). Refused rather than rendered.\n"
+            f"  Render it anyway with --accept-bleed, and the plan will record that it was accepted.\n"
+            f"  Or pass --bleed-gate DB to move the threshold deliberately for this render."
+        )
+
+
+def judge_bed(
+    mix: str | Path,
+    vocals: str | Path,
+    *,
+    record: str,
+    threshold_db: float | None = None,
+) -> BedVerdict:
+    """Measure one separation and say whether it may be rendered.
+
+    ``record`` is the label the refusal prints — the lead as the caller names it, so the message
+    names the thing the user typed and not a slug.
+    """
+    mix_arr, _ = sf.read(str(mix), dtype="float32", always_2d=True)
+    voc_arr, _ = sf.read(str(vocals), dtype="float32", always_2d=True)
+    n = min(len(mix_arr), len(voc_arr))
+    if n == 0:
+        raise ValueError(f"{Path(vocals).name} is empty -- nothing to measure, so nothing is rendered")
+    bed = mix_arr[:n] - voc_arr[:n]
+    return BedVerdict(
+        record=record,
+        bleed_db=float(bleed_margin(bed, voc_arr[:n])),
+        leak_share_db=float(bleed_margin_vs_mix(bed, voc_arr[:n])),
+        threshold_db=gate_threshold_db(threshold_db),
+    )
+
 DECISION_LOG = "separation-decisions.jsonl"
 
 

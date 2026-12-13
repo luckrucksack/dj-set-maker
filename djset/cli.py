@@ -9,6 +9,7 @@ import sqlite3
 import sys
 import traceback
 from datetime import datetime, timezone
+from dataclasses import replace
 from typing import Any, NoReturn
 
 import djset
@@ -420,6 +421,15 @@ def _build_parser() -> _DjsetArgumentParser:
                               help="how far under the lead the bed sits in loudness (default 3)")
     mashup_build.add_argument("--max-stretch", type=float, default=12.0, metavar="PCT",
                               help="refuse a pairing whose bed must stretch further than this")
+    # The bleed gate. A separated voice that leaves the bed explaining it renders as a file with
+    # audible voice in the bed, and the only way anyone found out was Chris listening to a render he
+    # waited for. Refusing costs a command; the number travels with the refusal so the decision is
+    # his and not the gate's.
+    mashup_build.add_argument("--bleed-gate", type=float, default=None, metavar="DB",
+                              help="refuse a lead whose separated voice leaves more than DB of the "
+                                   "bed explained by it (default: pipeline.GATE_BLEED_DB)")
+    mashup_build.add_argument("--accept-bleed", action="store_true",
+                              help="render a lead that fails the bleed gate anyway; the plan records it")
     mashup_build.add_argument("--force-separate", action="store_true",
                               help="re-run the separator even when a stem is cached")
     mashup_build.add_argument("--allow-unlocked", action="store_true",
@@ -1258,6 +1268,27 @@ def _cmd_mashup_build(args: argparse.Namespace, cfg: Config) -> tuple[int, int, 
             ) from exc
         separation.setdefault("kind", "isolated_vocal")
 
+    # The bleed gate, before anything is rendered. Only a stem this pipeline separated is judged:
+    # --lead-in-full has no separation to judge, and --vocal is a stem the caller already chose, so
+    # refusing it would be overruling them about their own file rather than catching a failure.
+    bed_verdict = None
+    if separation.get("kind") == "isolated_vocal":
+        try:
+            bed_verdict = pipeline.judge_bed(
+                lead_src,
+                str(separation["path"]),
+                record=f"{lead_artist} - {lead_track}",
+                threshold_db=args.bleed_gate,
+            )
+        except ValueError as exc:
+            raise UsageError(str(exc)) from exc
+        if bed_verdict.refused and not args.accept_bleed:
+            raise UsageError(bed_verdict.refusal())
+        if bed_verdict.refused:
+            # Accepted deliberately: the verdict has to say so, or the plan cannot tell a stem that
+            # passed from one that was waved through.
+            bed_verdict = replace(bed_verdict, accepted=True)
+
     # The placement lattice comes from his recording, not from the isolated voice: a solo singer
     # gives the tracker almost nothing rhythmic. That lattice is the *band's* time -- it is the
     # only clock in the file and the right thing to cut on -- and his own stem fit is measured
@@ -1367,6 +1398,9 @@ def _cmd_mashup_build(args: argparse.Namespace, cfg: Config) -> tuple[int, int, 
             "low_articulation": vocal_measure.articulation is not None
             and vocal_measure.articulation < 0.479,
             "bed_pulse_ok": facts.pulse is None or facts.pulse >= 0.35,
+            # The bleed gate's own record. Present only when a stem was judged: a null here means
+            # nothing was measured, not that the stem passed.
+            "bed_bleed": bed_verdict.as_dict() if bed_verdict is not None else None,
         },
     }
 
@@ -1393,6 +1427,9 @@ def _cmd_mashup_build(args: argparse.Namespace, cfg: Config) -> tuple[int, int, 
         f"{vocal_measure.excerpt_residual_ms:.1f} ms residual "
         f"({vocal_measure.drift_cents:+.1f} cents first half to second)",
         f"  lead:  {_lead_layer_line(vocal_measure, args)}",
+        # Printed on a pass as well as an acceptance: a gate nobody sees running is a gate nobody
+        # trusts, and the number is how the threshold earns its keep over time.
+        *([f"  bleed: {bed_verdict.line()}"] if bed_verdict is not None else []),
         f"  bed:  {bed_track} -- {bed_clock.bpm:.2f} BPM, stretched "
         f"{ratio['stretch_pct']:+.2f} % at {ratio['ratio_label']}",
         f"  key:  {vocal_measure.camelot or '?'} vs {facts.camelot or '?'} "

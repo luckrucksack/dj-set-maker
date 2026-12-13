@@ -972,6 +972,107 @@ express a delay as a phase rotation, so it reported 0.02 dB where the answer was
 null produced by the instrument, not by the material. Run the instrument on a synthetic case whose
 answer you know, in the shape you are about to look for, before you point it at anything real.
 
+### 7.17 The gate: `bleed_db` separates the ten, the null-normalised margin does not
+
+`[measured]` §7.1's recommendation — score every bed with the bleed probe — was never implemented.
+The probe was wired into the surgery path and the bench, and the render path never asked. A bed that
+separated badly still rendered, and the first time anyone learned it was bad was Chris listening to
+a file he had waited for. This section sets the threshold; `pipeline.judge_bed` is the gate.
+
+**What can be measured without ground-truth stems.** At render time there are none, so a candidate
+must take only the mixture and the stem the separator just produced. Four of the repo's measures do:
+`bleed_margin` (the `bleed_db` of every decision record), `bleed_margin_vs_mix` (`leak_share_db`),
+`voice_likeness` on `leaked_content`, and an envelope correlation. All ten §7.1 records were
+separated with the shipped model and scored with each, the four known bad against the six known
+acceptable. Lower is cleaner throughout.
+
+| record | group | `bleed_db` | `leak_share_db` | margin (bleed − chance) | leak voiced share |
+|---|---|---|---|---|---|
+| Bob Marley — Kinky Reggae | fail | −11.98 | −8.36 | +17.57 | 0.108 |
+| Wyclef Jean — Wish You Were Here | fail | −13.12 | −10.49 | +15.15 | 0.067 |
+| Big Bad Voodoo Daddy — When It Comes To Love | fail | −13.06 | −12.17 | +17.00 | 0.026 |
+| Neil Diamond — Sweet Caroline | fail | −18.32 | −19.10 | +9.60 | 0.004 |
+| Cowboy Junkies — Sweet Jane | pass | −20.81 | −22.55 | +9.57 | 0.347 |
+| Patsy Cline — Just a Closer Walk With Thee | pass | −23.79 | −19.72 | +6.62 | 0.080 |
+| Irma Thomas — Ruler of My Heart | pass | −24.98 | −30.39 | +6.33 | 0.017 |
+| The Righteous Brothers — Unchained Melody | pass | −26.04 | −27.45 | +2.43 | 0.035 |
+| Nina Simone — Angel of the Morning | pass | −27.03 | −25.97 | +0.51 | 0.017 |
+| The Velvet Underground — Pale Blue Eyes | pass | −32.34 | −48.74 | −5.34 | 0.230 |
+
+The `bleed_db` column reproduces §7.1 to the cent, which is the check that this is the same
+instrument and not a new one wearing its name.
+
+**Three of the four candidates fail, and each failure is informative.**
+
+*The null-normalised margin does not separate the ten at all.* The gap between the dirtiest passing
+record and the cleanest failing one is **0.03 dB** — Cowboy Junkies (+9.57) and Neil Diamond
+(+9.60) are tied. The chance floor moves per record by more than the effect does, so subtracting it
+converts a 2.5 dB separation into none. This is the measure the repo reasons with in prose, and it
+is the one to stop quoting as if it ranked records.
+
+*`leak_share_db` alone separates, but only just* — a 0.62 dB gap (Neil Diamond −19.10 against Patsy
+Cline −19.72). It is a better *instrument* for comparing two stems of one record (§7.13) and a poor
+*ranking* across records.
+
+*Is-the-leak-a-voice does not separate, and runs the wrong way.* Cowboy Junkies, which passes, has
+the most voiced leak of all ten (0.347); Neil Diamond, which fails, has the least (0.004). §7.14
+already said the contamination on these records is unvoiced smear, so this is the same finding from
+the other side, and it means voice-likeness can never be the gate.
+
+**What does separate: `bleed_db`, by 2.49 dB.** The six that pass run −32.34 … −20.81 dB, the four
+that fail run −18.32 … −11.98 dB, and the window between the two groups is **2.49 dB wide**. Any
+threshold inside it classifies all ten; the gate uses its midpoint, **−19.5 dB**, which leaves 1.3 dB
+of margin on each side instead of 0.2 against a single record.
+
+Two things follow that are worth more than the threshold.
+
+*The shipped note threshold is mis-set.* `FLAG_BLEED_DB = −17.0` sits **above** the window, so it
+misses Neil Diamond — the cleanest of the four failures — by 1.3 dB. It catches three of the four
+and no passing record, so it has been a good note and a wrong gate. The two dials stay separate
+because they answer different questions: the flag decides whether to *spend* a second opinion and
+should be generous; the gate decides whether to *render* and should be strict. Try to fix a flagged
+stem before refusing it.
+
+*A threshold is not a law at ten records.* A record scoring between −20.8 and −18.3 is outside what
+this sample can decide, and the gate says so by printing its number in the refusal rather than
+choosing silently. The ten are also cleaner than the repo's 40-stem corpus (median −16.9 dB), which
+was selected for difficulty; the false-positive rate on the rest of a real library is unmeasured and
+the first renders will report it.
+
+*The verdict survives a shorter window.* The library's previews are 30 seconds, so the dial was
+re-measured on a 20-second window taken 25 % in as well as on the whole preview. No window changes a
+verdict on any of the ten. The numbers do move, and mostly in one direction: a 20-second window reads
+**less clean** than the whole preview for the passing records — up to 6.5 dB on Pale Blue Eyes, the
+quietest separation of the ten — so a short excerpt is the harder case and the table above is the
+optimistic one. The tightest record is Cowboy Junkies, the dirtiest that passes, and its 20-second
+window reads −19.89 dB, **0.39 dB above** the gate. A very short excerpt of a borderline record is
+therefore the one case where the gate can refuse something the whole preview would pass;
+`--accept-bleed` is the answer there, and the refusal prints the number that makes the choice
+possible.
+
+**Why not `leak_share_db` minus its own chance, which separates wider (4.11 dB)?** Because its null
+is a foreign vocal *stem*, and at render time that means a second separator pass. `bleed_db` needs
+no null: the mixture and the stem are the whole input. The wider metric is the right one the day a
+null stem is cached and reused; until then a gate that costs another three minutes per render is a
+gate that gets turned off.
+
+**The wiring.** `pipeline.judge_bed` returns a `BedVerdict` carrying `bleed_db`, `leak_share_db`, the
+threshold and whether the caller accepted. `djset mashup build` raises before anything is rendered,
+naming the record and both numbers, and offers `--accept-bleed` (the plan then records
+`gate.bed_bleed.accepted: true`) and `--bleed-gate DB` (move the dial deliberately). A stem the
+caller supplied with `--vocal`, and a lead rendered in full with `--lead-in-full`, are not judged:
+there is no separation of ours to judge, and refusing a caller's own file would be overruling them
+rather than catching a failure.
+
+`[measured]` The gate re-measures the two files rather than reading the numbers `separate_vocal`
+already wrote beside the stem, because a stale decision record would fail silently and this is the
+one check that must not. That costs **4.4 s on a 30-second preview — about 15 % of realtime**, or
+roughly 26 s on a three-minute render, against a separation that takes about three minutes. It is
+paid once per lead, before the render, which is where it is worth paying.
+
+**Verdict:** the gate ships at −19.5 dB, proven on the ten — four refusals, six passes, no
+mismatches — and the refusal carries the measurement so the decision stays Chris's.
+
 ## 8. Recommendation
 
 Ranked by what to do first, with the cost of each.
@@ -986,6 +1087,10 @@ chance floor, separate it again with `htdemucs_ft` and **promote it only if it w
 the bass penalty does not exceed the gain** (§7.11). Three of the four failing records improve on
 the band we measure, and every one of those brings bass with it, so under the two-axis rule none of
 them is promoted. Cost: one extra 76 s pass on flagged tracks, and no new licence (Demucs is MIT).
+The score also **acts** now, but as a refusal rather than a repair: `mashup build` measures the stem
+it is about to render and stops when `bleed_db` is above **−19.5 dB**, naming the record and the
+number (§7.17). The flag still only decides whether to spend the second pass — the gate is the
+stricter dial, and it is the one that keeps a bad bed away from Chris's ears.
 
 **The −17 dB flag is demoted from a trigger to a note in the report, and the reason is the whole of
 §7.11–§7.14.** It was built to spend 76 s per clip fixing something the only listener cannot hear:
