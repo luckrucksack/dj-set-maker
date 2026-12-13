@@ -1,0 +1,24 @@
+name: w31-proof
+
+# Throwaway workflow, added only on the w31/proof-failing-check branch.
+# Its single job fails on purpose so the event-driven CI watcher has a real
+# red check to observe. Deleted when the branch goes.
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  deliberate-failure:
+    runs-on: ubuntu-latest
+    steps:
+      - name: fail with a real traceback
+        run: |
+          python3 - <<'PY'
+          import json
+
+          payload = {"expected": 2, "actual": 3}
+          assert payload["expected"] == payload["actual"], (
+              "w31 proof: deliberate failure %r" % payload
+          )
+          PY
