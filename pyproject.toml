@@ -41,6 +41,11 @@ analyze = [
 dev = [
     "pytest>=8",
 ]
+# Mutation testing only. Kept out of `dev` because it is only needed by
+# `scripts/mutation_test.py` and the mutation workflow, not by a normal checkout.
+mutation = [
+    "cosmic-ray>=8",
+]
 
 [project.scripts]
 djset = "djset.cli:main"
