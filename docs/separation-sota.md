@@ -890,6 +890,88 @@ target's energy actually sits. It is one script, it needs no model, and if the c
 having, the estimator is already dead. Here the ceiling was 1.2 dB and the target was 17.6, and the
 whole design question collapsed into that ratio.
 
+### 7.16 The wet-voice theory is false: a perfect de-reverb could buy 0.1–0.7 dB of a 12.7–22.0 dB target
+
+`[measured]` W21's survey left one live inference behind: that the voice stranded in the bed is
+*wet* — reverb tail and doubled takes filed under "other" — and that de-reverberation before
+separation is therefore the real fix. §7.7 measured an *implementation* of that and withdrew it,
+but an implementation landing under its ceiling is exactly what a correct implementation of a wrong
+idea looks like (§7.15). So the ceiling had to be computed separately, before anyone builds or
+tunes one.
+
+**The obvious instrument does not work, and the synthetic test said so before it touched a record.**
+Refit the bed with the probe's own per-bin complex gains, at several lags, and split the explained
+energy by lag. On a mixture of half dry voice and half voice delayed by 116 ms — whose answer is
+3.01 dB — that fit reads **0.02 dB**. A per-bin complex gain is a linear-phase-capable filter: a
+delay is representable at lag 0 as `exp(−j·2πfτ)`, and reverberation in the STFT narrowband
+approximation is a per-bin complex gain too. Any instrument built on per-bin gains is blind to this
+difference by construction.
+
+**So the fit is one scalar gain per lag**, shared across the band. A scalar filter cannot rotate
+phase per bin, so a delayed copy of the voice *must* land on its own tap. Bed and stem are
+band-limited to 300–5000 Hz, mono, through the same filter; taps are 5.8 ms apart out to 604 ms.
+The fit is `bed(t) ≈ Σ_k g_k·stem(t − k·h)`, the residual is orthogonal to every regressor, so the
+explained energy splits exactly by tap: `k=0` is dry, `k>0` is delayed.
+
+    ceiling_db = 10·log10((dry + wet) / dry)
+
+— the improvement in the probe's number if every delayed copy of the voice were removed from the
+bed, which is what a perfect de-reverb applied before separation would achieve. Equivalently, for a
+voice that is `w` reverberant, the ceiling is `−10·log10(1−w)`.
+
+`bench/de_reverb_ceiling.py`. Three synthetic cases fix the instrument before any record is read:
+
+| synthetic case | ceiling | expected |
+|---|---|---|
+| half dry, half delayed 116 ms | **2.96 dB**, wet peaks at the delay tap | 3.01 dB |
+| pure dry copy | **0.00 dB** | 0.00 dB |
+| half dry, half reverberated, RT60 0.4 s | **2.43 dB**, shoulder at −8 … −25 dB re dry | ~3 dB |
+
+The third case is the positive control that matters: the instrument sees a real room response as a
+decaying shoulder across hundreds of milliseconds, so a record that reads no shoulder is reading a
+real absence rather than a blind spot.
+
+**On the four failing records**, separated with the shipped model (§7.1's numbers reproduced to the
+cent, in the table's order: −13.06 / −18.32 / −11.98 / −13.12 dB):
+
+| record | probe | target (margin over floor, §7.1) | dry | wet | wet, foreign voice | **ceiling** | share of target |
+|---|---|---|---|---|---|---|---|
+| Big Bad Voodoo Daddy | −13.06 dB | 22.0 dB | −12.39 | −28.59 | −25.98 | **0.10 dB** | 0.5 % |
+| Neil Diamond | −18.32 dB | 17.7 dB | −18.81 | −26.36 | −28.51 | **0.70 dB** | 4.0 % |
+| Bob Marley | −11.98 dB | 15.9 dB | −11.14 | −31.18 | −29.17 | **0.04 dB** | 0.3 % |
+| Wyclef Jean | −13.12 dB | 12.7 dB | −12.94 | −28.71 | −32.66 | **0.11 dB** | 0.9 % |
+
+**The ceiling is 0.04–0.70 dB against a target of 12.7–22.0 dB: at most 4 % of what is needed.**
+Allowing 604 ms of delay adds 0.04–0.70 dB of explanatory power over the instantaneous copy alone,
+and that total is the well-posed number — the per-tap split can be ill-conditioned where a periodic
+voice makes taps collinear, but the *gain* from allowing delays cannot be. The targets are §7.1's
+fourteen-pair batch margins; the bench's own single-pair floor puts them at 9.6–15.8 dB, the same
+order, and the ceiling does not move either way.
+
+**Two independent readings say the leak is not wet.** First, the delayed taps sit at −26 to −31 dB
+below the dry tap, where the RT60-0.4 s control puts its shoulder at −8 to −25 dB: the records'
+delayed content is 10–20 dB below what actual reverb looks like in the same instrument. Second, on
+two of the four the delayed content is *weaker than a foreign voice's* — Voodoo by 2.6 dB, Marley by
+2.0 dB — which is to say there is less delayed voice in those beds than random pairing produces.
+Diamond and Wyclef clear their nulls by 2.2 and 4.0 dB, real but nowhere near a lever.
+
+**The bed's voice is a time-aligned copy of the voice.** That is a separator mask failure on the dry
+voice, not a filing error on the wet one, and no de-reverb can touch it. It also closes §7.7's
+result from the other side: that implementation bought 0.5–1.3 dB on two records, which is *above*
+the 0.1–0.7 dB ceiling — so its apparent gains came from changing the decomposition, not from
+removing reverb, exactly as §7.7 suspected when it refused to call them gains.
+
+**Verdict: the wet-voice theory is falsified, not merely unimplemented.** §8 item 3's remaining
+candidate — take the wet voice from the model's own "other" stem — inherits the same ceiling and is
+dead with it: there is no wet voice in the residual to go and collect. The direction is closed in
+the ledger with `ceiling_db: 0.70`, `target_db: 12.7`, `records: 4`.
+
+**The transferable rule:** a ceiling is only a ceiling if the instrument cannot represent the thing
+you are looking for as a special case of what it already fits. The per-bin complex gain could
+express a delay as a phase rotation, so it reported 0.02 dB where the answer was 3.01 — a perfect
+null produced by the instrument, not by the material. Run the instrument on a synthetic case whose
+answer you know, in the shape you are about to look for, before you point it at anything real.
+
 ## 8. Recommendation
 
 Ranked by what to do first, with the cost of each.
@@ -959,10 +1041,14 @@ on average, worse on the worst track, 3–8× the runtime.
 **3. What not to do: de-reverb before separation.** `[measured]` Recommended on inference in an
 earlier draft; measured and **withdrawn** (§7.7). Both de-reverb checkpoints in the registry are
 neutral-to-worse on our material and cost the wall-of-sound record 8–9 dB of vocal bleed. The
-mechanism the second-pass probe pointed at is still probably right — the leftover is wet voice —
-but de-reverbring the *mix* is the wrong lever for it. What is left of that idea is one
-unmeasured candidate: take the wet voice from the model's own "other" stem instead of the
-residual bed on flagged tracks.
+mechanism the second-pass probe pointed at — *the leftover is wet voice* — was then tested directly
+and is **false** (§7.16): a perfect de-reverb could buy **0.04–0.70 dB** against a target of
+12.7–22.0 dB, and on two of the four records the bed holds *less* delayed voice than a foreign
+voice's pairing does. The bed's voice is a time-aligned copy of the voice, which is a mask failure
+on the dry signal, and no de-reverb reaches it. That also kills the last candidate that idea had
+left — collecting the wet voice from the model's own "other" stem — because there is no wet voice in
+the residual to collect. The direction is closed in the ledger with its ceiling, so the next person
+who notices that the leak sounds "smeared" finds the number before rebuilding the bench.
 
 **4. Instrument-level cutting: use Demucs' drums stem; leave DrumSep alone.**
 `[measured]` The drum question is answered (§7.7). MDX23C DrumSep, which an earlier draft called

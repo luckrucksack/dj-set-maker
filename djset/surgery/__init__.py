@@ -35,6 +35,7 @@ from .measure import (
 )
 from .residue import BandStat, ResidueReport, analyse
 from .spectral import StftConfig, band_matrix, erb_bands, istft, stft
+from .wetness import WetnessReport, analyse as wetness_analyse, band_limit, scalar_lag_fit
 from .wiener import WienerConfig, WienerResult, subtract
 
 __all__ = [
@@ -50,10 +51,12 @@ __all__ = [
     "StemNumbers",
     "StftConfig",
     "SuppressionResult",
+    "WetnessReport",
     "WienerConfig",
     "WienerResult",
     "analyse",
     "band_bleed_db",
+    "band_limit",
     "band_matrix",
     "bass_contamination",
     "bleed_db",
@@ -67,8 +70,10 @@ __all__ = [
     "methods",
     "removed_db",
     "run",
+    "scalar_lag_fit",
     "spectral_delta_db",
     "stft",
     "subtract",
     "suppress",
+    "wetness_analyse",
 ]
