@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""Mutation testing: measure whether the suite would catch a bug, and gate on decay.
+"""Mutation testing: a manual tool, not a gate.
+
+READ THIS FIRST. The scores this produces are not reproducible across isolation
+strategies: `djset/analyze/base.py` scored 14/30, 10/30 and 1/30 at the same
+commit with the same tests, changing only where the test process found its code.
+Each configuration is internally repeatable, so this is not noise — it means the
+number measures the harness as much as the tests. That is why this script is not
+wired into CI and why `docs/mutation-testing.md` publishes the variance instead of
+a score. Use it to ask a specific question about a specific file, in one
+configuration, compared against another run of the same configuration.
 
 A passing test run says the tests agree with the code. It says nothing about
 whether they would disagree if the code were wrong, and a test count says less
