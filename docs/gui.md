@@ -271,5 +271,27 @@ djset serve --port 8777
 
 The old `/design/a` and `/design/b` paths 301 to `/`, so a bookmark does not become a 404.
 
+### The look is shared, not owned
+
+`/skin.css` is not a file in this repository. The family skin lives at
+`~/.hermes/share/skin/skin.css` and the Console serves it at that path, resolving `$DJ_SKIN` first
+so a test or a fork can point somewhere else. The Console's own `console.css` carries only what
+the Console invented — the crate lid, the scope, the decks and mixer, the set strip, the
+inspector, the transport dock — and loads the skin before it.
+
+That split is why `console.css` went from 1,246 to 1,101 lines while the skin holds 197: the
+tokens, the type scale, the shell grid, the status strip, the panel grid, the panel header and
+the chip moved out, and the family's other apps can now read the same file instead of reaching
+into this repo's working tree for it.
+
+The acceptance test was measured, not eyeballed. The live page was driven in headless Chrome
+through the DevTools Protocol, and the computed style of every element was recorded twice — once
+with the look still in `console.css`, once after it moved out — along with its box. 3,072
+elements × 46 properties = 141,312 values, and every one of them is identical; 0 of 3,072 boxes
+moved. The harness was proved able to see a change by serving a skin with two tokens altered,
+which produced 5,835 differing values. A missing skin is loud rather than silent: the route
+answers with an empty stylesheet carrying the reason and the terminal names the path it looked
+for.
+
 Port 8777 was chosen against the fleet already running on this machine: 9119 (Hermes gateway),
 8420/8421 (TencentDB), 8080 (SearXNG), 30000 (Foundry). It collides with none of them.

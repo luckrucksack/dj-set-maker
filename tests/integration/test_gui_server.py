@@ -174,6 +174,45 @@ def test_root_serves_the_console(base_url: str) -> None:
     assert b"console" in body.lower()
 
 
+def test_the_skin_is_served_from_the_family_share(base_url: str, tmp_path: Path, monkeypatch) -> None:
+    """The look is not this app's to own: /skin.css serves the file the family names, not a copy.
+
+    The Console used to carry the whole aesthetic in its own stylesheet, which made it the
+    landlord of a family it is only one member of. The route reads the shared artifact instead,
+    and $DJ_SKIN is how this test proves it is reading the file rather than a stale duplicate.
+    """
+    skin = tmp_path / "skin.css"
+    skin.write_text(":root { --ink: #abcdef; }\n", encoding="utf-8")
+    monkeypatch.setenv("DJ_SKIN", str(skin))
+    status, headers, body = _get(f"{base_url}/skin.css")
+    assert status == 200
+    assert "text/css" in headers["Content-Type"]
+    assert body.decode("utf-8") == skin.read_text(encoding="utf-8")
+
+
+def test_a_missing_skin_is_an_empty_sheet_and_a_named_path(base_url: str, tmp_path: Path, monkeypatch) -> None:
+    """No skin must not read as a working app.
+
+    With nothing to serve the page would come up with no look at all, so the browser gets an
+    empty sheet carrying the reason and the terminal names the path. Loud in both places, and
+    never a silent 404 that leaves a half-styled page looking like a broken one.
+    """
+    missing = tmp_path / "not-there.css"
+    monkeypatch.setenv("DJ_SKIN", str(missing))
+    status, headers, body = _get(f"{base_url}/skin.css")
+    assert status == 200
+    assert "text/css" in headers["Content-Type"]
+    assert body.decode("utf-8").strip() == "/* skin missing */"
+
+
+def test_the_page_loads_the_shared_skin_before_its_own(base_url: str) -> None:
+    """Order is the contract: the skin sets the look, the app's own sheet builds on it."""
+    _, _, body = _get(f"{base_url}/")
+    html = body.decode("utf-8")
+    assert "/skin.css" in html
+    assert html.index("/skin.css") < html.index("console.css")
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """urllib follows redirects silently; this test is about the redirect itself."""
 

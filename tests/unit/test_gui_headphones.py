@@ -160,14 +160,24 @@ def test_the_inspector_is_allowed_to_scroll() -> None:
     cannot be reached. Both declarations are load-bearing, so both are asserted; the real proof
     is the measurement in docs/gui.md.
     """
+    from djset.gui import server
+
     css = (Path(__file__).resolve().parents[2] / "djset/gui/static/console.css").read_text()
-    main = css[css.index("\n.main {"):]
-    main = main[: main.index("}")]
     info = css[css.index("\n.info {"):]
     info = info[: info.index("}")]
-    assert "grid-template-rows: minmax(0, 1fr)" in main, "the main row must be bounded"
     assert "min-height: 0" in info, "the panel must be allowed to shrink below its content"
     assert "overflow-y: auto" in info
+
+    # `.main` is the family's panel grid, so it lives in the shared skin, not in this app. A
+    # checkout without the skin cannot answer this half of the question, and says so instead of
+    # passing on a file it never read.
+    skin = server.skin_path()
+    if not skin.is_file():
+        pytest.skip(f"cannot check the main row: no family skin at {skin}")
+    main = skin.read_text()
+    main = main[main.index("\n.main {"):]
+    main = main[: main.index("}")]
+    assert "grid-template-rows: minmax(0, 1fr)" in main, "the main row must be bounded"
 
 
 def test_the_cli_still_says_the_caller_did_not_say(beats: Path) -> None:

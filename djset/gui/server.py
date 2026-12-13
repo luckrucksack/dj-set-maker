@@ -9,6 +9,7 @@ with ``git pull``.
 The server is the only place the browser can reach the machine, so every write is a named,
 narrow endpoint — never a generic "run this" hook:
 
+    GET  /skin.css                the family's shared stylesheet, from ~/.hermes/share/skin
     GET  /api/bundle              everything the page renders
     GET  /api/peaks/<id>          waveform envelope, bar grid, duration
     GET  /api/flavor/<name>       one flavor with every module parameter
@@ -29,6 +30,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import socket
 import subprocess
 import sys
@@ -43,6 +45,22 @@ from . import actions, data
 
 STATIC = Path(__file__).resolve().parent / "static"
 DEFAULT_PORT = 8777
+
+# The family's shared look lives outside every app: ~/.hermes/share/skin/skin.css. The Console
+# serves it as /skin.css so the Console is a customer of the aesthetic, not its landlord, and a
+# sibling app that moves or is deleted cannot take the look with it.
+SHARE_SKIN = Path.home() / ".hermes" / "share" / "skin" / "skin.css"
+
+
+def skin_path() -> Path:
+    """The stylesheet the family shares, resolved the way every member resolves it.
+
+    $DJ_SKIN first, so a test or a fork can point at its own copy, then the family's home. The
+    order matters: the override is how the acceptance test proves the Console reads the shared
+    file and not a stale copy of it.
+    """
+    override = os.environ.get("DJ_SKIN")
+    return Path(override).expanduser() if override else SHARE_SKIN
 _CHUNK = 64 * 1024
 _MAX_BODY = 64 * 1024
 
@@ -275,6 +293,9 @@ class Handler(BaseHTTPRequestHandler):
             if path.startswith(("/api/audio/", "/media/")):
                 self._audio(path.rsplit("/", 1)[-1])
                 return
+            if path == "/skin.css":
+                self._skin()
+                return
             if path in ("/", "/index.html"):
                 self._file(STATIC / "index.html")
                 return
@@ -297,6 +318,20 @@ class Handler(BaseHTTPRequestHandler):
             self._error(500, f"{type(exc).__name__}: {exc}")
 
     # -- file serving -----------------------------------------------------
+
+    def _skin(self) -> None:
+        """Serve the shared stylesheet, or say in the terminal that the family has no skin.
+
+        A missing skin is not a 404 nobody sees: the page would come up with no look at all, so
+        the terminal names the path it looked for and the browser gets an empty stylesheet with
+        the reason in it. Loud in both places, because a half-styled app reads as a broken app.
+        """
+        target = skin_path()
+        if not target.is_file():
+            sys.stderr.write(f"warning: family skin missing at {target} — serving an empty stylesheet\n")
+            self._send(200, b"/* skin missing */\n", "text/css; charset=utf-8")
+            return
+        self._send(200, target.read_bytes(), "text/css; charset=utf-8")
 
     def _file(self, target: Path) -> None:
         target = target.resolve()

@@ -1,125 +1,15 @@
 /* The Console — direction C.
    A front panel, not a page: every block is a bordered instrument module, every label is
    stencilled in mono, and colour is an indicator (armed, live, over) rather than decoration.
-   Structure is fixed and always visible — the browser is the crate lid, the dock is the fader. */
+   Structure is fixed and always visible — the browser is the crate lid, the dock is the fader.
 
-:root {
-  --bg: #080a0b;
-  --panel: #0f1315;
-  --panel-2: #131a1c;
-  --panel-3: #172023;
-  --line: #1d2528;
-  --line-2: #273235;
-  --ink: #ccd6d9;
-  --ink-2: #9dabaf;   /* 7.9:1 on panel */
-  /* Measured, not eyeballed. #9dacb0 is 8.47:1 on --panel and 7.07:1 on the selected library
-     row, which is the lightest surface this ink ever sits on — AAA for small text at 8.5px. */
-  --ink-3: #9dacb0;
-  --led: #6fe3a1;
-  --amber: #e9a13b;
-  --red: #d96a5a;
-  --red-ink: #ef8f80;  /* the same warning, light enough to read at 11px: 7.4:1 on panel-2 */
-  --mono: ui-monospace, "SF Mono", "Menlo", monospace;
-  --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", Arial, sans-serif;
-}
+   The look is not in this file. Tokens, type scale, the shell, the status strip, the panel grid
+   and the chip live in the family skin (~/.hermes/share/skin/skin.css, served as /skin.css), so
+   the Console is a customer of the aesthetic rather than its landlord. What stays here is what
+   the Console invented: the crate lid, the scope, the decks and the mixer, the set strip, the
+   inspector, and the transport dock.
 
-* { box-sizing: border-box; }
-
-html, body {
-  margin: 0;
-  height: 100%;
-  background: var(--bg);
-  color: var(--ink);
-  font: 12px/1.4 var(--sans);
-  -webkit-font-smoothing: antialiased;
-}
-
-button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; }
-input { font: inherit; color: inherit; }
-
-.lbl {
-  font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-
-.app {
-  display: grid;
-  grid-template-rows: 26px minmax(0, 1fr) 92px;
-  height: 100dvh;
-  overflow: hidden;
-}
-
-/* ------------------------------------------------------------- status strip */
-
-.strip {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 0 12px;
-  border-bottom: 1px solid var(--line);
-  background: #0b0e10;
-}
-.logo {
-  font-family: var(--mono);
-  font-size: 11px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--ink);
-}
-.tag {
-  font-family: var(--mono);
-  font-size: 8.5px;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: #3f4a4d;
-  border-left: 1px solid var(--line-2);
-  padding-left: 12px;
-}
-.tabs { display: flex; gap: 1px; margin-left: 12px; }
-.tabs button {
-  font-family: var(--mono);
-  font-size: 9.5px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-  padding: 3px 11px 2px;
-  border: 1px solid transparent;
-}
-.tabs button:hover { color: var(--ink-2); }
-.tabs button.on {
-  color: var(--amber);
-  border-color: #3a3020;
-  background: #16130d;
-}
-.strip-right {
-  margin-left: auto;
-  display: flex;
-  gap: 16px;
-  font-family: var(--mono);
-  font-size: 9.5px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-.strip-right b { color: var(--ink-2); font-weight: 400; }
-
-/* -------------------------------------------------------------------- main */
-
-.main {
-  display: grid;
-  grid-template-columns: 288px minmax(0, 1fr) 244px;
-  /* Without an explicit bounded row the implicit one is auto, so it grows to the tallest
-     panel's content and .main clips it — the Inspector then has no scrollbar and its last
-     lines are simply cut off. Measured: at a standard window the headphones block lost
-     everything below the basis line. minmax(0, 1fr) bounds the row; min-height: 0 on the
-     panel lets it shrink below its content so overflow-y can do its job. */
-  grid-template-rows: minmax(0, 1fr);
-  min-height: 0;
-  overflow: hidden;
-}
+   If a rule below starts to look reusable, it belongs in the skin, not here. */
 
 /* ----------------------------------------------------------------- browser */
 
@@ -130,20 +20,6 @@ input { font: inherit; color: inherit; }
   background: var(--panel);
   min-height: 0;
 }
-.panelhead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--line);
-  font-family: var(--mono);
-  font-size: 9px;
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-}
-.panelhead span { color: #4b585b; letter-spacing: 0.08em; }
-
 .bsearch {
   display: flex;
   align-items: center;
@@ -176,18 +52,6 @@ input { font: inherit; color: inherit; }
   scrollbar-width: none;
 }
 .bchips::-webkit-scrollbar { display: none; }
-.chip {
-  flex: none;
-  font-family: var(--mono);
-  font-size: 8.5px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: var(--ink-3);
-  border: 1px solid var(--line-2);
-  padding: 3px 6px 2px;
-}
-.chip:hover { color: var(--ink-2); border-color: #364246; }
-.chip.on { color: #12100b; background: var(--amber); border-color: var(--amber); }
 
 .blist { overflow-y: auto; min-height: 0; scrollbar-width: thin; }
 .blist::-webkit-scrollbar { width: 8px; }
@@ -617,14 +481,12 @@ input { font: inherit; color: inherit; }
 /* ------------------------------------------------------------------ narrow */
 
 @media (max-width: 1000px) {
-  .main { grid-template-columns: 240px minmax(0, 1fr); }
   .info { display: none; }
   .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .rd:nth-child(2n) { border-right: 0; }
 }
 
 @media (max-width: 760px) {
-  .main { grid-template-columns: minmax(0, 1fr); grid-template-rows: 46% minmax(0, 1fr); }
   .browser { grid-row: 2; border-right: 0; border-top: 1px solid var(--line); }
   .center { grid-row: 1; }
   .mixer { grid-template-columns: 1fr 54px 1fr; }
@@ -634,7 +496,6 @@ input { font: inherit; color: inherit; }
   .mini, .meter { display: none; }
   .buildstrip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .bs:nth-child(n + 4) { display: none; }
-  .strip-right { display: none; }
 }
 
 
@@ -1026,40 +887,16 @@ input { font: inherit; color: inherit; }
 .iverdict .q { font-size: 12px; line-height: 1.35; color: var(--ink); }
 .iverdict .w { margin-top: 4px; font-family: var(--mono); font-size: 9px; color: var(--ink-3); }
 
-/* toast — one line, bottom centre, disappears on its own */
-
-.toast {
-  position: fixed;
-  left: 50%;
-  bottom: 104px;
-  transform: translate(-50%, 8px);
-  max-width: min(560px, calc(100vw - 32px));
-  padding: 7px 14px;
-  border: 1px solid var(--line-2);
-  border-radius: 3px;
-  background: #101618;
-  color: var(--ink);
-  font-size: 11.5px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.16s ease, transform 0.16s ease;
-  z-index: 20;
-}
-.toast.on { opacity: 1; transform: translate(-50%, 0); }
-.toast.bad { border-color: var(--red); color: #f0b9b0; }
 
 /* ------------------------------------------------------------ responsive */
 
 @media (max-width: 1080px) {
-  .main { grid-template-columns: 208px minmax(0, 1fr) 258px; }
   .info { display: block; }
   .readouts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .buildstrip { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 
 @media (max-width: 860px) {
-  .app { grid-template-rows: 26px minmax(0, 1fr) 84px; }
-  .main { display: block; overflow-y: auto; -webkit-overflow-scrolling: touch; }
   .browser { max-height: 40vh; border-right: 0; border-bottom: 1px solid var(--line); }
   .center { height: 64vh; min-height: 380px; }
   .info { border-left: 0; border-top: 1px solid var(--line); max-height: none; }
@@ -1068,11 +905,9 @@ input { font: inherit; color: inherit; }
   .buildstrip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dock { grid-template-columns: 1fr; }
   .mini, .meter { display: none; }
-  .strip-right { display: none; }
   .strow { grid-template-columns: 24px minmax(0, 1fr) 40px 34px 56px; }
   .strow .a, .strow .e { display: none; }
   .strow .j { grid-column: 2 / -1; justify-content: flex-start; }
-  .toast { bottom: 92px; }
 }
 
 @media (max-width: 520px) {
@@ -1158,7 +993,6 @@ input { font: inherit; color: inherit; }
   .brow { height: 42px; }
   .brow .t { font-size: 12px; }
   .brow .a { font-size: 10px; }
-  .chip { min-height: 32px; padding: 0 10px; }
   .bchips { padding: 4px 10px 6px; }
   .tp { width: 42px; height: 42px; }
   .vbtn { min-height: 36px; }
