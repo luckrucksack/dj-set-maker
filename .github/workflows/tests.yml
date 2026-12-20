@@ -60,10 +60,42 @@ jobs:
       - name: audio fixtures
         run: python tests/make_fixtures.py
 
+      - name: TEMPORARY diagnostic - analyze errors
+        run: |
+          python - <<'PY'
+          import os, pathlib, shutil, sys, tempfile, traceback
+          tmp = pathlib.Path(tempfile.mkdtemp())
+          lib = tmp / "lib"; lib.mkdir()
+          shutil.copy2("tests/fixtures/prog_am_120.wav", lib / "prog_am_120.wav")
+          os.environ["DJSET_DB"] = str(tmp / "library.db")
+          os.environ["DJSET_MODELS_DIR"] = str(tmp / "models")
+          from djset.cli import main
+
+          def run(args):
+              print("=== djset " + " ".join(args), flush=True)
+              try:
+                  code = main(list(args))
+              except BaseException as exc:
+                  traceback.print_exc()
+                  code = "raised %r" % (exc,)
+              print("=== exit %s" % (code,), flush=True)
+
+          run(["db", "init", "--json"])
+          run(["scan", str(lib), "--json"])
+          run(["analyze", "--all", "--json"])
+          print("=== direct lv_chordia call", flush=True)
+          try:
+              import lv_chordia
+              out = lv_chordia.chord_recognition(str(lib / "prog_am_120.wav"))
+              print("chords:", len(out), out[:3], flush=True)
+          except BaseException:
+              traceback.print_exc()
+          PY
+
       # Full suite, slow tests included: CI is the place that can afford them. The fast loop
       # (`pytest -m "not slow"`) is for a developer's inner loop, not for the gate.
       - name: pytest
-        run: python -m pytest -q
+        run: python -m pytest -q -l
 
       # A suite that silently skips everything is green and worthless. Make the skip
       # count visible in the log, and fail if the whole suite skipped.
