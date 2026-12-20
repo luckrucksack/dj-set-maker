@@ -57,6 +57,10 @@ djset = "djset.cli:main"
 # reported pass total wrong.
 testpaths = ["tests"]
 norecursedirs = [".worktrees", ".venv", ".git", "build", "dist", "*.egg"]
+# Each session deletes the temp dirs it created when it ends. The default keeps
+# the last three runs, and nothing ever cleans them: that is how a
+# pytest-of-<user> tree under $TMPDIR grows into gigabytes.
+tmp_path_retention_policy = "none"
 # The fast lane. `tests/conftest.py` marks integration and acceptance tests `slow` because
 # they render and encode real audio; CI runs everything, the inner loop runs `-m "not slow"`.
 markers = [
