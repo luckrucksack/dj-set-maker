@@ -160,6 +160,12 @@ class ChordsAnalyzer(Analyzer):
                 analyzer=self.name,
             ) from exc
 
+        # lv_chordia loads its checkpoint through torch.load with no weights_only argument,
+        # and torch's default is True from 2.16 on, which refuses its own legacy-format
+        # .sdict. This variable is torch's documented override and applies only where the
+        # call site left weights_only unset.
+        os.environ.setdefault("TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD", "1")
+
         # lv_chordia takes a path and opens it with libsndfile, which cannot read `.m4a`.
         # Without this the model throws, the key analyser drops to its chroma tier, and the
         # same audio reports a different key depending on its container.
