@@ -1,0 +1,15 @@
+#!/bin/sh
+# Run this repo's CI suite in a throwaway worktree at a different absolute path before the
+# push lands, so a red suite or a test that only passes at this checkout's own path stops
+# here instead of on GitHub. Why a worktree, and what runs: see .githooks/ci-gate.conf and
+# ~/.hermes/bin/ci-pre-push.
+#
+# git push --no-verify skips it, deliberately.
+
+GATE="$HOME/.hermes/bin/ci-pre-push"
+if [ ! -x "$GATE" ]; then
+    echo "pre-push: $GATE is missing or not executable; nothing ran." >&2
+    echo "  Install it, or push with 'git push --no-verify' if you mean to skip the gate." >&2
+    exit 1
+fi
+exec "$GATE" --repo "$(git rev-parse --show-toplevel)"
