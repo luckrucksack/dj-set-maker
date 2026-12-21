@@ -20,3 +20,12 @@ bench/latest.json
 .coverage
 .coverage.*
 htmlcov/
+# Local listening data, library catalogs, and archive/render outputs.
+*.jsonl
+/data/
+/library/
+/catalog/
+/archive/
+/previews/
+/renders/
+/stems/
